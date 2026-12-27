@@ -1,4 +1,4 @@
-# coexistence-test.ps1 — Harness de laboratorio de coexistencia TARemoto.
+# coexistence-test.ps1 - Harness de laboratorio de coexistencia TARemoto.
 #
 # Corre en un Windows limpio (runner de CI o PC de banco) contra un hbbs/hbbr
 # LOCAL desechable. La variante de clon usada es el build de laboratorio
@@ -25,7 +25,7 @@ $evidencias = @{}
 function Set-Criterio($id, $estado, $evidencia) {
     $resultados[$id] = $estado
     $evidencias[$id] = $evidencia
-    Write-Host "[$id] $estado — $evidencia"
+    Write-Host "[$id] $estado - $evidencia"
 }
 
 function Get-HashesConfig($app) {
@@ -161,7 +161,7 @@ if ($idA -and $idB -and $idA -ne $idB -and $enDbA -eq 'found' -and $enDbB -eq 'f
     Set-Criterio 'E1-4' 'FAIL' "ID-A=$idA (db: $enDbA) / ID-B=$idB (db: $enDbB)"
 }
 
-# E1-5: contrasenas sin cruces — nivel config en CI (la sesion en vivo exige escritorio)
+# E1-5: contrasenas sin cruces - nivel config en CI (la sesion en vivo exige escritorio)
 $tomlV = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Roaming\RustDesk\RustDesk.toml'
 $tomlC = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Roaming\TARemoto\TARemoto.toml'
 $passV = if (Test-Path $tomlV) { (Select-String -Path $tomlV -Pattern '^password' | Select-Object -First 1).Line } else { '' }
@@ -172,7 +172,7 @@ if ($inst.deteccion -eq 'otro-prestador' -and $inst.accion -eq 'paralelo') {
     Set-Criterio 'E1-5' 'FAIL' "Deteccion inesperada: $($inst.deteccion)/$($inst.accion)"
 }
 
-# E1-6: supervivencia al reinicio — en CI se verifica arranque automatico + reinicio de servicios
+# E1-6: supervivencia al reinicio - en CI se verifica arranque automatico + reinicio de servicios
 $auto1 = (Get-CimInstance Win32_Service -Filter "Name='RustDesk'").StartMode
 $auto2 = (Get-CimInstance Win32_Service -Filter "Name='TARemoto'").StartMode
 Restart-Service RustDesk -Force -ErrorAction SilentlyContinue
@@ -187,7 +187,7 @@ if ($auto1 -eq 'Auto' -and $auto2 -eq 'Auto' -and $idA2 -eq $idA -and $idB2 -eq 
     Set-Criterio 'E1-6' 'FAIL' "StartMode: $auto1/$auto2; IDs tras reinicio de servicios: $idA2/$idB2"
 }
 
-# E1-7: UAC / secure desktop — requiere escritorio interactivo
+# E1-7: UAC / secure desktop - requiere escritorio interactivo
 Set-Criterio 'E1-7' 'SKIP' 'No ejecutable en CI (sin escritorio interactivo); pendiente de Windows real'
 
 # E1-8: desinstalacion cruzada limpia + identidad del clon preservada
