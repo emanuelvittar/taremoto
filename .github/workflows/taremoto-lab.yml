@@ -11,6 +11,12 @@ name: TARemoto — Lab de coexistencia (E1-1..E1-9)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "tools/lab/**"
+      - "tools/Instalar-TARemoto.ps1"
+      - ".github/workflows/taremoto-lab.yml"
 
 permissions:
   actions: write
