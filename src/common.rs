@@ -2554,6 +2554,61 @@ pub fn load_custom_client() {
         };
         read_custom_client(&data.trim());
     }
+    apply_taremoto_forced_settings();
+}
+
+/// TARemoto (fork TechAlliance) — Settings forzados compilados del clon.
+///
+/// Se aplican en cada arranque, despues de `load_custom_client()`, y pisan
+/// cualquier valor guardado en disco (OVERWRITE_*) o intentado por una sesion
+/// remota: el clon siempre apunta al hbbs/hbbr propio de micro-01, nunca a la
+/// red publica de RustDesk, no se auto-actualiza desde upstream, no abre
+/// escuchas locales (21118/21119) que choquen con el RustDesk vainilla, y su
+/// contrasena permanente es la preset de flota (storage hasheado inyectado en
+/// build por CI via `option_env!`, nunca en el repo).
+pub fn apply_taremoto_forced_settings() {
+    // Destino compilado: por defecto el hbbs/hbbr propio (micro-01). Los
+    // override por `option_env!` existen SOLO para el laboratorio de
+    // coexistencia (build de banco contra un hbbs local desechable); el build
+    // de release no los define y usa siempre los valores de micro-01.
+    let rendezvous = option_env!("TAREMOTO_RENDEZVOUS_SERVER").unwrap_or("159.112.178.92");
+    let server_key = option_env!("TAREMOTO_SERVER_KEY")
+        .unwrap_or("wd4KriLB1g6EQh990jVt7uPTbsACcUToqRizsP7jOU0=");
+    let api_server =
+        option_env!("TAREMOTO_API_SERVER").unwrap_or("http://159.112.178.92:21114");
+    {
+        let mut ow = config::OVERWRITE_SETTINGS.write().unwrap();
+        ow.insert(
+            "custom-rendezvous-server".to_owned(),
+            rendezvous.to_owned(),
+        );
+        ow.insert("relay-server".to_owned(), rendezvous.to_owned());
+        ow.insert("key".to_owned(), server_key.to_owned());
+        ow.insert("api-server".to_owned(), api_server.to_owned());
+        ow.insert("allow-remote-config-modification".to_owned(), "N".to_owned());
+        ow.insert("direct-server".to_owned(), "N".to_owned());
+        ow.insert("enable-lan-discovery".to_owned(), "N".to_owned());
+        ow.insert("allow-auto-update".to_owned(), "N".to_owned());
+    }
+    {
+        let mut ow = config::OVERWRITE_LOCAL_SETTINGS.write().unwrap();
+        ow.insert("enable-check-update".to_owned(), "N".to_owned());
+    }
+    {
+        let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();
+        builtin.insert(
+            "disable-change-permanent-password".to_owned(),
+            "Y".to_owned(),
+        );
+    }
+    if let (Some(storage), Some(salt)) = (
+        option_env!("TAREMOTO_PRESET_PASSWORD_STORAGE"),
+        option_env!("TAREMOTO_PRESET_PASSWORD_SALT"),
+    ) {
+        let mut hard = config::HARD_SETTINGS.write().unwrap();
+        hard.insert("password".to_owned(), storage.to_owned());
+        hard.insert("salt".to_owned(), salt.to_owned());
+    }
 }
 
 fn read_custom_client_advanced_settings(

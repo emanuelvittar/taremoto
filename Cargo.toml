@@ -275,10 +275,10 @@ webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "2ebecbb46
 fsevent = { git = "https://github.com/rustdesk-org/fsevent-rust", rev = "c491027a537da2b968aaaebf670ae533a4230c40" }
 
 [package.metadata.winres]
-LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
-ProductName = "RustDesk"
-FileDescription = "RustDesk Remote Desktop"
-OriginalFilename = "rustdesk.exe"
+LegalCopyright = "Copyright © 2026 TechAlliance S.R.L. Basado en RustDesk (AGPL-3.0)."
+ProductName = "TechAlliance Remoto"
+FileDescription = "TechAlliance Remoto"
+OriginalFilename = "TARemoto.exe"
 
 [target.'cfg(target_os="windows")'.build-dependencies]
 winres = "0.1"
@@ -295,8 +295,8 @@ docopt = "1.1"
 tokio = { version = "1.44", features = ["test-util"] }
 
 [package.metadata.bundle]
-name = "RustDesk"
-identifier = "com.carriez.rustdesk"
+name = "TARemoto"
+identifier = "com.techalliance.taremoto"
 icon = ["res/32x32.png", "res/128x128.png", "res/128x128@2x.png"]
 osx_minimum_system_version = "10.14"
 # View Camera needs NSCameraUsageDescription or macOS kills the process at the

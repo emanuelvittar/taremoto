@@ -1,0 +1,49 @@
+# PARCHES.md — Inventario de divergencias del fork TARemoto
+
+Base: `rustdesk/rustdesk` **1.5.5** (master al momento del fork) +
+`rustdesk/hbb_common` en el commit que fija el submódulo de 1.5.5
+(`4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`).
+
+Este inventario es la lista completa de cambios respecto de upstream. Si un
+cambio no está acá, no debería estar en el código. Mantenerlo al día es lo
+que hace barato el merge de futuras versiones de RustDesk.
+
+## En `hbb_common` (repo fork `emanuelvittar/hbb_common`, rama `main`)
+
+| # | Archivo | Cambio | Motivo |
+|---|---|---|---|
+| H1 | `src/config.rs` (`APP_NAME`, línea ~71) | Valor por defecto de la global `APP_NAME`: `"RustDesk"` → `"TARemoto"` | Es el renombrado raíz: de `APP_NAME` derivan carpeta de config, archivo de identidad, logs, pipes IPC, nombre del servicio Windows, directorio de instalación y esquema de deep-link (`taremoto://`). Con otro valor, `is_custom_client()` da verdadero, igual que en los clientes custom de upstream. |
+| H2 | `src/config.rs` (`Config::gen_id`, desktop) | El ID inicial ya **no** se deriva de la MAC (`get_auto_id`): se genera aleatorio en `1_000_000_000..2_000_000_000` (el mismo rango de `update_id()`) | El ID derivado de MAC es determinista por máquina: el RustDesk vainilla de la misma PC, contra el mismo hbbs, nace con **el mismo número** y distinta PK. Con ID aleatorio el clon nunca colisiona. `get_auto_id()` queda intacto para cualquier otro uso. La identidad persistida no cambia: `gen_id()` solo corre si el `id` guardado está vacío. |
+
+## En el repo principal (este repo)
+
+| # | Archivo | Cambio | Motivo |
+|---|---|---|---|
+| P1 | `src/common.rs` | Nueva función `apply_taremoto_forced_settings()`, llamada al final de `load_custom_client()` | Settings forzados compilados (ver tabla de abajo). Pisa cualquier valor de disco en cada arranque. |
+| P2 | `src/main.rs` | Llamada a `common::apply_taremoto_forced_settings()` al inicio de `main()` (binario no-Flutter), antes de `handle_service_control()` | Que también el modo servicio SCM —que no pasa por `core_main`— nazca con los settings forzados. Idempotente (inserciones en mapas). |
+| P3 | `Cargo.toml` `[package.metadata.winres]` | `ProductName`/`FileDescription` = "TechAlliance Remoto", `OriginalFilename` = `TARemoto.exe`, copyright TechAlliance S.R.L. con atribución AGPL | Es lo que ven UAC, el Administrador de tareas y los antivirus: parte del renombrado, no cosmética. |
+| P4 | `Cargo.toml` `[package.metadata.bundle]` | `name = "TARemoto"`, `identifier = "com.techalliance.taremoto"` | Que ningún instalador/bundle trate al clon como la misma aplicación que el vainilla. |
+
+## Settings forzados por `apply_taremoto_forced_settings()` (P1)
+
+| Mapa | Clave | Valor | Motivo |
+|---|---|---|---|
+| `OVERWRITE_SETTINGS` | `custom-rendezvous-server` | `159.112.178.92` (o `option_env!("TAREMOTO_RENDEZVOUS_SERVER")` solo en build de laboratorio) | Siempre el hbbs propio; nunca la red pública |
+| `OVERWRITE_SETTINGS` | `relay-server` | el mismo | Relay forzado, como opera la flota |
+| `OVERWRITE_SETTINGS` | `key` | clave **pública** del hbbs propio (o `option_env!("TAREMOTO_SERVER_KEY")` en lab) | Sin esto hay «key mismatch» contra el servidor propio |
+| `OVERWRITE_SETTINGS` | `api-server` | `http://159.112.178.92:21114` (u override de lab) | El clon figura en la misma API/libreta que usa el ERP |
+| `OVERWRITE_SETTINGS` | `allow-remote-config-modification` | `N` | Una sesión remota no puede re-apuntar el clon |
+| `OVERWRITE_SETTINGS` | `direct-server` | `N` | Sin escucha local de acceso directo (puerto 21118): evita contención con el vainilla |
+| `OVERWRITE_SETTINGS` | `enable-lan-discovery` | `N` | Sin discovery LAN (21119): idem |
+| `OVERWRITE_SETTINGS` | `allow-auto-update` | `N` | Las actualizaciones van por el circuito de distribución de TechAlliance |
+| `OVERWRITE_LOCAL_SETTINGS` | `enable-check-update` | `N` | Idem |
+| `BUILTIN_SETTINGS` | `disable-change-permanent-password` | `Y` | La contraseña permanente es la preset de flota y no se cambia desde la app |
+| `HARD_SETTINGS` | `password` / `salt` | `option_env!("TAREMOTO_PRESET_PASSWORD_STORAGE")` / `..._SALT"`, solo si el build los define | Preset de contraseña permanente en el formato de upstream: storage = `"00" + base64(SHA256(password ‖ salt))`. El secreto entra por CI (secret de Actions) y **jamás** está en el repo. Si el build no lo define, el clon queda sin preset (la contraseña se fija por instalador, como en los kits actuales). |
+
+## Lo que NO se tocó (a propósito)
+
+- El protocolo, el rendezvous mediator y la criptografía: idénticos a upstream.
+- El servidor: se reutiliza el hbbs/hbbr 1.1.16 ya desplegado (con su parche KeyExchange del lado servidor, que no es parte de este fork).
+- `get_auto_id()`, `update_id()` y el resto de `hbb_common`: intactos salvo H1/H2.
+- Los textos e iconos con marca RustDesk dentro de la UI clásica: pendientes de reemplazo cosmético (sin impacto funcional ni de coexistencia; el servicio, la config y la identidad ya son propios).
+- El instalador MSI de upstream (`res/msi/`): el clon no se distribuye por MSI; lo instala `tools/Instalar-TARemoto.ps1` con manifiesto de hashes.

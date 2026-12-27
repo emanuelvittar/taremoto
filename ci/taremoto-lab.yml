@@ -1,0 +1,146 @@
+name: TARemoto — Lab de coexistencia (E1-1..E1-9)
+
+# Laboratorio automatizado de coexistencia contra un hbbs/hbbr de BANCO
+# (local al runner, desechable). Nunca toca micro-01 ni la flota:
+#   1) prep: genera el keypair del hbbs de banco y deja los binarios del
+#      servidor 1.1.16 (la misma version que corre en micro-01).
+#   2) build-lab: dispara taremoto-build.yml con los overrides de banco
+#      (rendezvous 127.0.0.1 + clave del banco) y descarga el artefacto.
+#   3) lab: instala vainilla 1.5.5 oficial + clon en el runner y corre
+#      tools/lab/coexistence-test.ps1 (criterios E1-1..E1-9).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+env:
+  SERVER_VERSION: "1.1.16"
+  CLIENT_VERSION: "1.5.5"
+
+jobs:
+  prep:
+    name: Keypair y binarios del hbbs de banco
+    runs-on: windows-2022
+    outputs:
+      pubkey: ${{ steps.gen.outputs.pubkey }}
+    steps:
+      - name: Descargar rustdesk-server (Windows)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/rustdesk/rustdesk-server/releases/download/${{ env.SERVER_VERSION }}/rustdesk-server-windows-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile server.zip
+          Expand-Archive server.zip -DestinationPath server -Force
+          Get-ChildItem -Recurse server | Select-Object -First 20 FullName
+
+      - name: Generar keypair del banco
+        id: gen
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem -Recurse server -Filter hbbs.exe | Select-Object -First 1 | ForEach-Object { $_.Directory.FullName }
+          $p = Start-Process (Join-Path $dir 'hbbs.exe') -WorkingDirectory $dir -PassThru -WindowStyle Hidden
+          $deadline = (Get-Date).AddSeconds(30)
+          while (-not (Test-Path (Join-Path $dir 'id_ed25519.pub')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $pub = (Get-Content (Join-Path $dir 'id_ed25519.pub') -Raw).Trim()
+          if ([string]::IsNullOrEmpty($pub)) { throw "hbbs no genero id_ed25519.pub" }
+          "pubkey=$pub" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force -Path bench | Out-Null
+          Copy-Item (Join-Path $dir 'hbbs.exe') bench\
+          Copy-Item (Join-Path $dir 'hbbr.exe') bench\
+          Copy-Item (Join-Path $dir 'id_ed25519') bench\
+          Copy-Item (Join-Path $dir 'id_ed25519.pub') bench\
+          Write-Host "Banco listo. Pubkey generada (no es la de produccion)."
+
+      - name: Upload banco
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-server
+          path: bench
+
+  build-lab:
+    name: Build del clon variante banco
+    needs: [prep]
+    runs-on: windows-2022
+    steps:
+      - name: Disparar build con overrides de banco y esperar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBKEY: ${{ needs.prep.outputs.pubkey }}
+        run: |
+          $before = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+          gh workflow run taremoto-build.yml -f rendezvous_override=127.0.0.1 -f server_key_override=$env:PUBKEY
+          $runId = $null
+          for ($i = 0; $i -lt 30 -and -not $runId; $i++) {
+            Start-Sleep -Seconds 10
+            $latest = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
+            if ($latest -and $latest -ne $before) { $runId = $latest }
+          }
+          if (-not $runId) { throw "No aparecio el run de build" }
+          Write-Host "Esperando al run de build $runId..."
+          gh run watch $runId --exit-status
+          gh run download $runId -n taremoto-windows-x64 -D pkg
+
+      - name: Upload paquete lab
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: taremoto-lab-pkg
+          path: pkg
+
+  lab:
+    name: Coexistencia E1-1..E1-9
+    needs: [prep, build-lab]
+    runs-on: windows-2022
+    steps:
+      - name: Checkout (tools del lab)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Descargar artefactos
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: "{bench-server,taremoto-lab-pkg}"
+          merge-multiple: false
+
+      - name: Descargar vainilla oficial 1.5.5
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/rustdesk/rustdesk/releases/tags/${{ env.CLIENT_VERSION }}"
+          $asset = $rel.assets | Where-Object { $_.name -match 'x86_64.*\.exe$' -and $_.name -notmatch 'portable' } | Select-Object -First 1
+          if (-not $asset) { throw "No se encontro el asset x86_64 de la release ${{ env.CLIENT_VERSION }}" }
+          Write-Host "Vainilla: $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile vainilla.exe
+
+      - name: Validar sintaxis de los scripts PowerShell
+        shell: pwsh
+        run: |
+          foreach ($f in @('tools\Instalar-TARemoto.ps1', 'tools\lab\coexistence-test.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count) { $errors | ForEach-Object { Write-Host "$f — $($_.Message)" }; throw "Errores de parseo en $f" }
+            Write-Host "$f — parseo OK (0 errores)"
+          }
+
+      - name: Correr harness de coexistencia
+        shell: pwsh
+        run: |
+          Copy-Item tools\Instalar-TARemoto.ps1 taremoto-lab-pkg\
+          & powershell -ExecutionPolicy Bypass -File tools\lab\coexistence-test.ps1 `
+            -PaqueteClon (Resolve-Path taremoto-lab-pkg) `
+            -VainillaExe (Resolve-Path vainilla.exe) `
+            -ServerDir (Resolve-Path bench-server) `
+            -Salida (Join-Path $PWD 'lab-results.json')
+          $code = $LASTEXITCODE
+          Get-Content lab-results.json
+          if ($code -ne 0) { throw "Criterios FAIL: $code" }
+
+      - name: Upload resultados
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: lab-results
+          path: lab-results.json

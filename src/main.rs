@@ -18,6 +18,10 @@ fn main() {
 
 #[cfg(not(any(target_os = "android", target_os = "ios", feature = "flutter")))]
 fn main() -> std::process::ExitCode {
+    // TARemoto (fork TechAlliance): aplicar los settings forzados compilados
+    // antes de cualquier despacho (servicio SCM, --server, --cm, UI), para que
+    // todos los modos del proceso nazcan apuntando a micro-01.
+    common::apply_taremoto_forced_settings();
     #[cfg(windows)]
     if let Some(exit_code) = platform::handle_service_control() {
         return exit_code;

@@ -1,0 +1,163 @@
+name: TARemoto — Build Windows x64
+
+# Build del clon TechAlliance Remoto (fork de RustDesk 1.5.5, AGPL-3.0).
+# Variante clasica (sciter, solo cargo, sin Flutter): binario de servicio /
+# servidor / CM nativo renombrado a TARemoto, con settings forzados compilados
+# que apuntan al hbbs/hbbr propio (micro-01). La contrasena permanente de
+# flota NUNCA esta en el repo: entra como secret de Actions y se compila como
+# storage hasheado (preset) via option_env!.
+#
+# Los overrides TAREMOTO_RENDEZVOUS_SERVER / TAREMOTO_SERVER_KEY /
+# TAREMOTO_API_SERVER solo los usa el workflow de laboratorio
+# (taremoto-lab.yml) para construir una variante de banco; el build de
+# release no los define y usa los valores productivos por defecto del codigo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rendezvous_override:
+        description: "Solo lab: IP del hbbs de banco (vacio = produccion)"
+        required: false
+        default: ""
+      server_key_override:
+        description: "Solo lab: clave publica del hbbs de banco"
+        required: false
+        default: ""
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - "libs/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/taremoto-build.yml"
+
+env:
+  # Mismos pins que el CI de upstream para 1.5.5: sciter se rompe con Rust
+  # >= 1.78 (cambio de layout de i128), por eso toolchain 1.75.
+  RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VERSION: "1.5.5"
+
+jobs:
+  build-windows-x64:
+    name: x86_64-pc-windows-msvc (windows-2022)
+    runs-on: windows-2022
+    steps:
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Setup vcpkg with Github Actions binary cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        shell: bash
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet x64-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+
+      - name: Compute preset fleet password storage
+        shell: pwsh
+        env:
+          FLEET_PASSWORD: ${{ secrets.TAREMOTO_FLEET_PASSWORD }}
+          PRESET_SALT: ${{ secrets.TAREMOTO_PRESET_SALT }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:FLEET_PASSWORD)) { throw "Falta el secret TAREMOTO_FLEET_PASSWORD" }
+          if ([string]::IsNullOrEmpty($env:PRESET_SALT)) { throw "Falta el secret TAREMOTO_PRESET_SALT" }
+          # storage preset de upstream: "00" + base64( SHA256(password || salt) )
+          # (hbb_common: compute_permanent_password_h1 + encode con prefijo "00").
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($env:FLEET_PASSWORD + $env:PRESET_SALT)
+          $h1 = $sha.ComputeHash($bytes)
+          $storage = "00" + [System.Convert]::ToBase64String($h1)
+          "TAREMOTO_PRESET_PASSWORD_STORAGE=$storage" >> $env:GITHUB_ENV
+          "TAREMOTO_PRESET_PASSWORD_SALT=$($env:PRESET_SALT)" >> $env:GITHUB_ENV
+          Write-Host "Preset storage calculado (longitud $($storage.Length)); el valor no se imprime."
+
+      - name: Build TARemoto (cargo, variante clasica)
+        shell: bash
+        env:
+          TAREMOTO_RENDEZVOUS_SERVER: ${{ inputs.rendezvous_override }}
+          TAREMOTO_SERVER_KEY: ${{ inputs.server_key_override }}
+        run: |
+          # Si los inputs de lab vienen vacios, option_env! los ve como Some("")
+          # en tiempo de compilacion: hay que quitarlos del entorno para que
+          # el codigo use los defaults productivos.
+          if [ -z "$TAREMOTO_RENDEZVOUS_SERVER" ]; then unset TAREMOTO_RENDEZVOUS_SERVER; fi
+          if [ -z "$TAREMOTO_SERVER_KEY" ]; then unset TAREMOTO_SERVER_KEY; fi
+          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY
+          python3 res/inline-sciter.py
+          cargo build --locked --features inline,vram,hwcodec --release --bins
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\pkg | Out-Null
+          Copy-Item .\target\release\rustdesk.exe .\pkg\TARemoto.exe
+          # sciter.dll x64 del SDK oficial (mismo commit que usa upstream para x86).
+          Invoke-WebRequest -Uri https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.win/x64/sciter.dll -OutFile .\pkg\sciter.dll
+          $ver = (& .\pkg\TARemoto.exe --version | Out-String).Trim()
+          Write-Host "TARemoto --version: $ver"
+          if ($ver -cne $env:VERSION) { throw "Version inesperada: $ver" }
+          $files = @()
+          foreach ($f in @("TARemoto.exe", "sciter.dll")) {
+            $h = (Get-FileHash ".\pkg\$f" -Algorithm SHA256).Hash.ToLower()
+            $size = (Get-Item ".\pkg\$f").Length
+            $files += [ordered]@{ name = $f; sha256 = $h; size = $size }
+            Write-Host "$f  sha256=$h  size=$size"
+          }
+          $manifest = [ordered]@{
+            product = "TechAlliance Remoto (TARemoto)"
+            upstream = "RustDesk 1.5.5 (AGPL-3.0)"
+            version = $env:VERSION
+            arch = "x86_64"
+            built = (Get-Date).ToUniversalTime().ToString("o")
+            files = $files
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content .\pkg\manifest.json -Encoding UTF8
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: taremoto-windows-x64
+          path: pkg
