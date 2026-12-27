@@ -31,5 +31,11 @@ osslsigncode sign \
   -i "https://techalliancesrl.com" \
   -in "$PE" -out "$PE.signed"
 mv "$PE.signed" "$PE"
-osslsigncode verify -in "$PE" >/dev/null
+# La cadena es self-signed (CA propia): la verificacion necesita la raiz de
+# la CA como CAfile, salvo que ya este instalada en el almacen del sistema.
+if [ -n "${TAREMOTO_CAFILE:-}" ]; then
+  osslsigncode verify -CAfile "$TAREMOTO_CAFILE" -in "$PE" >/dev/null
+else
+  osslsigncode verify -in "$PE" >/dev/null
+fi
 echo "Despues: $(sha256sum "$PE" | awk '{print $1}')  $PE (firma verificada)"
