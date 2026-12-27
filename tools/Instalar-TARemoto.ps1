@@ -127,13 +127,30 @@ function Remove-VanillaRustDesk {
         try { Stop-Service -Name 'RustDesk' -Force -ErrorAction SilentlyContinue } catch {}
         & sc.exe delete 'RustDesk' | Out-Null
     }
-    # Desinstalador registrado (si lo hay)
-    $uninst = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-        ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
-        Where-Object { $_.DisplayName -eq 'RustDesk' } | Select-Object -First 1
-    if ($uninst -and $uninst.UninstallString) {
-        $cmd = $uninst.UninstallString.Trim('"')
-        if (Test-Path $cmd) { try { [void](Invoke-ConTimeout $cmd '--silent' 120 'Desinstalador registrado del vainilla') } catch {} }
+    # Desinstalador registrado (si lo hay). OJO (fix T2, hallado en la
+    # primera migracion real, YAMIL 27/12/2026): el UninstallString de
+    # RustDesk viene como "<ruta>\rustdesk.exe" --uninstall; el Trim de
+    # comillas dejaba una comilla intermedia, Test-Path lanzaba
+    # ArgumentException ("Caracteres no validos en la ruta") y con
+    # ErrorActionPreference=Stop eso MATABA al instalador a mitad de la
+    # baja del vainilla. Ahora: se extrae la ruta del .exe por regex y
+    # todo el paso va en try/catch (es best-effort por diseno: el
+    # servicio ya se desinstalo y el directorio se borra despues).
+    try {
+        $uninst = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+            Where-Object { $_.DisplayName -eq 'RustDesk' } | Select-Object -First 1
+        if ($uninst -and $uninst.UninstallString) {
+            $cmd = ([string]$uninst.UninstallString).Trim()
+            if ($cmd -match '^"([^"]+)"') { $cmd = $Matches[1] }
+            elseif ($cmd -match '^(.*\.exe)') { $cmd = $Matches[1] }
+            Write-Host "[INSTALADOR] Desinstalador registrado del vainilla: $cmd"
+            if ($cmd -and (Test-Path -LiteralPath $cmd)) {
+                [void](Invoke-ConTimeout $cmd '--silent' 120 'Desinstalador registrado del vainilla')
+            }
+        }
+    } catch {
+        Write-Host "[INSTALADOR] Desinstalador registrado omitido: $($_.Exception.Message)"
     }
     if (Test-Path $instDir) { Remove-Item $instDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
