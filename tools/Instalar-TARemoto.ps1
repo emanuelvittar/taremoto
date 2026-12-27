@@ -1,4 +1,4 @@
-# Instalar-TARemoto.ps1 — Instalador del clon TechAlliance Remoto (TARemoto).
+# Instalar-TARemoto.ps1 - Instalador del clon TechAlliance Remoto (TARemoto).
 #
 # Regla de coexistencia / reemplazo (definicion de Ema, 27/12/2026):
 #   - Si el RustDesk presente en la PC apunta a NUESTRO servidor (micro-01):
