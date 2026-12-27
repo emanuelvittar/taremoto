@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: term, sha: a33e5948fbcc5360a661ea26e41ede947094ff3c }
+          - { variant: term, sha: d26fad90cf89caaa9629ff10624f4aa75cc35b09 }
     name: build ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
