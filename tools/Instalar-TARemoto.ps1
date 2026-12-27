@@ -69,13 +69,35 @@ function Get-ServiceSafe($name) {
     return Get-Service -Name $name -ErrorAction SilentlyContinue
 }
 
+# Invocacion externa CON timeout (iteracion 2 del cierre del lab): las
+# llamadas & exe --install-service / --get-id / --uninstall-service no
+# tenian limite; si el binario espera IPC o una ventana, el llamador
+# quedaba colgado para siempre. Al vencer, se mata el proceso y el
+# llamador decide (throw con causa declarada).
+function Invoke-ConTimeout($FilePath, $Arguments, $TimeoutSec, $Etiqueta) {
+    $tag = [Guid]::NewGuid().ToString('N')
+    $outF = Join-Path $env:TEMP "ict-$tag-out.txt"
+    $errF = Join-Path $env:TEMP "ict-$tag-err.txt"
+    Write-Host "[INSTALADOR] $Etiqueta (timeout $TimeoutSec s)"
+    $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $outF -RedirectStandardError $errF
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        try { $p.Kill() } catch {}
+        Write-Host "[TIMEOUT] $Etiqueta no termino en $TimeoutSec s; proceso terminado a la fuerza"
+        return @{ TimedOut = $true; ExitCode = $null; Output = '' }
+    }
+    $out = ''
+    if (Test-Path $outF) { $out = (Get-Content $outF -Raw -ErrorAction SilentlyContinue) }
+    if ($null -eq $out) { $out = '' }
+    return @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = ([string]$out).Trim() }
+}
+
 function Remove-VanillaRustDesk {
     # Desinstala el RustDesk NUESTRO: servicio + programa. No toca configs de
     # TARemoto. Las configs del vainilla son de flota (reproducibles por kit).
     $instDir = Join-Path $env:ProgramFiles 'RustDesk'
     $exe = Join-Path $instDir 'rustdesk.exe'
     if (Test-Path $exe) {
-        try { & $exe --uninstall-service 2>$null | Out-Null } catch {}
+        try { [void](Invoke-ConTimeout $exe '--uninstall-service' 60 'Vainilla --uninstall-service') } catch {}
         Start-Sleep -Seconds 3
     }
     if (Get-ServiceSafe 'RustDesk') {
@@ -88,7 +110,7 @@ function Remove-VanillaRustDesk {
         Where-Object { $_.DisplayName -eq 'RustDesk' } | Select-Object -First 1
     if ($uninst -and $uninst.UninstallString) {
         $cmd = $uninst.UninstallString.Trim('"')
-        if (Test-Path $cmd) { try { & $cmd --silent 2>$null | Out-Null } catch {} }
+        if (Test-Path $cmd) { try { [void](Invoke-ConTimeout $cmd '--silent' 120 'Desinstalador registrado del vainilla') } catch {} }
     }
     if (Test-Path $instDir) { Remove-Item $instDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -98,7 +120,8 @@ function Install-Clon {
     Copy-Item (Join-Path $Paquete 'TARemoto.exe') $ExeClon -Force
     $dll = Join-Path $Paquete 'sciter.dll'
     if (Test-Path $dll) { Copy-Item $dll (Join-Path $DirInstClon 'sciter.dll') -Force }
-    & $ExeClon --install-service | Out-Null
+    $rSvc = Invoke-ConTimeout $ExeClon '--install-service' 120 'Clon --install-service'
+    if ($rSvc.TimedOut) { throw 'Timeout de 120 s en TARemoto --install-service' }
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 2
@@ -107,8 +130,9 @@ function Install-Clon {
     if (-not $svc) { throw 'El servicio TARemoto no quedo instalado' }
     if ($svc.Status -ne 'Running') { throw "El servicio TARemoto no arranco (estado: $($svc.Status))" }
     $resultado.servicioClon = 'Running'
-    $id = (& $ExeClon --get-id | Out-String).Trim()
-    $resultado.idClon = $id
+    $rId = Invoke-ConTimeout $ExeClon '--get-id' 60 'Clon --get-id'
+    if ($rId.TimedOut) { throw 'Timeout de 60 s en TARemoto --get-id' }
+    $resultado.idClon = $rId.Output
 }
 
 try {
@@ -116,7 +140,7 @@ try {
     $exeVainilla = Join-Path (Join-Path $env:ProgramFiles 'RustDesk') 'rustdesk.exe'
     if ($svcVainilla -or (Test-Path $exeVainilla)) {
         if (Test-Path $exeVainilla) {
-            try { $resultado.idVainilla = (& $exeVainilla --get-id | Out-String).Trim() } catch {}
+            try { $resultado.idVainilla = (Invoke-ConTimeout $exeVainilla '--get-id' 60 'Vainilla --get-id').Output } catch {}
         }
         $esNuestro = Test-EsNuestroRustDesk
         if ($esNuestro) { $resultado.deteccion = 'nuestro' } else { $resultado.deteccion = 'otro-prestador' }
