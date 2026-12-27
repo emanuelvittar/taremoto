@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item tools\Instalar-TARemoto.ps1 taremoto-lab-pkg\
-          & powershell -ExecutionPolicy Bypass -File tools\lab\coexistence-test.ps1 `
+          & pwsh -ExecutionPolicy Bypass -File tools\lab\coexistence-test.ps1 `
             -PaqueteClon (Resolve-Path taremoto-lab-pkg) `
             -VainillaExe (Resolve-Path vainilla.exe) `
             -ServerDir (Resolve-Path bench-server) `
