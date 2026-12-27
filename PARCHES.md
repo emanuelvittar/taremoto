@@ -40,6 +40,12 @@ que hace barato el merge de futuras versiones de RustDesk.
 | `BUILTIN_SETTINGS` | `disable-change-permanent-password` | `Y` | La contraseña permanente es la preset de flota y no se cambia desde la app |
 | `HARD_SETTINGS` | `password` / `salt` | `option_env!("TAREMOTO_PRESET_PASSWORD_STORAGE")` / `..._SALT"`, solo si el build los define | Preset de contraseña permanente en el formato de upstream: storage = `"00" + base64(SHA256(password ‖ salt))`. El secreto entra por CI (secret de Actions) y **jamás** está en el repo. Si el build no lo define, el clon queda sin preset (la contraseña se fija por instalador, como en los kits actuales). |
 
+## Herramientas (`tools/`)
+
+| # | Archivo | Cambio | Motivo |
+|---|---|---|---|
+| T1 | `tools/Instalar-TARemoto.ps1` (`Get-RustDeskConfigPaths`) | Fix de detección (27/12/2026): busca `RustDesk2.toml` en **ambas** rutas (`AppData\Roaming\RustDesk\` y `AppData\Roaming\RustDesk\config\`) y en **todos** los perfiles base relevantes: usuarios, `ServiceProfiles\LocalService`, `ServiceProfiles\NetworkService` y `systemprofile` (`System32\config` y `SysWOW64\config`) | Hallado en la prueba en Windows real (servidor Galería Tufi, 27/12/2026): RustDesk 1.5.5 guarda `RustDesk2.toml` en la subcarpeta `config\`, así que la detección original —que solo miraba la raíz de `Roaming\RustDesk` en LocalService y usuarios— no encontraba la config del servicio y clasificaba un RustDesk **nuestro** como «otro prestador» (paralelo en vez de reemplazo). La config que manda es la del perfil bajo el que corre el servicio. Script en ASCII puro, sintaxis validada con parser de PowerShell (0 errores). |
+
 ## Lo que NO se tocó (a propósito)
 
 - El protocolo, el rendezvous mediator y la criptografía: idénticos a upstream.
