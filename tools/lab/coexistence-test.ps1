@@ -75,6 +75,29 @@ function Set-ConfigVainilla($rendezvous, $key) {
     }
 }
 
+# Invocacion externa CON timeout (iteracion 2 del cierre del lab): la
+# corrida 52068918438 quedo colgada 55+ min en este paso del harness
+# porque TODAS las llamadas externas eran sin limite (& exe --get-id,
+# --install-service, instaladores): si un binario espera IPC o abre una
+# ventana en la sesion 0 del runner, el job muere recien a las 6 h.
+# Este helper mata el proceso al vencer y lo declara en la evidencia.
+function Invoke-ConTimeout($FilePath, $Arguments, $TimeoutSec, $Etiqueta) {
+    $tag = [Guid]::NewGuid().ToString('N')
+    $outF = Join-Path $env:TEMP "ict-$tag-out.txt"
+    $errF = Join-Path $env:TEMP "ict-$tag-err.txt"
+    Write-Host "[FASE] $Etiqueta (timeout $TimeoutSec s)"
+    $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $outF -RedirectStandardError $errF
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        try { $p.Kill() } catch {}
+        Write-Host "[TIMEOUT] $Etiqueta no termino en $TimeoutSec s; proceso terminado a la fuerza"
+        return @{ TimedOut = $true; ExitCode = $null; Output = '' }
+    }
+    $out = ''
+    if (Test-Path $outF) { $out = (Get-Content $outF -Raw -ErrorAction SilentlyContinue) }
+    if ($null -eq $out) { $out = '' }
+    return @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = ([string]$out).Trim() }
+}
+
 function Get-PeerEnDb($id) {
     $db = Get-ChildItem $ServerDir -Filter '*.sqlite3' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $db) { return 'sin-db' }
@@ -101,7 +124,8 @@ $procHbbr = Start-Process (Join-Path $ServerDir 'hbbr.exe') -WorkingDirectory $S
 Start-Sleep -Seconds 5
 
 # ---------- Instalar vainilla apuntado al banco ----------
-& $VainillaExe --silent-install 2>$null | Out-Null
+$rInstV = Invoke-ConTimeout $VainillaExe '--silent-install' 300 'Instalador del vainilla (--silent-install)'
+if ($rInstV.TimedOut) { Set-Criterio 'E1-0' 'FAIL' 'El instalador del vainilla no termino en 300 s (timeout declarado del harness)'; throw 'Timeout instalando el vainilla' }
 Start-Sleep -Seconds 5
 $exeV = Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe'
 Stop-Service RustDesk -Force -ErrorAction SilentlyContinue
@@ -109,8 +133,9 @@ Start-Sleep -Seconds 2
 Set-ConfigVainilla '127.0.0.1' $pubKey
 Start-Service RustDesk -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 3
-& $exeV --password $ClaveLab 2>$null | Out-Null
-$idA = (& $exeV --get-id | Out-String).Trim()
+[void](Invoke-ConTimeout $exeV "--password $ClaveLab" 60 'Vainilla --password')
+$rIdA = Invoke-ConTimeout $exeV '--get-id' 60 'Vainilla --get-id'
+$idA = $rIdA.Output
 # Espera a que el propio servicio asiente su config (key_confirmed, etc.)
 # para que el snapshot no confunda escrituras del vainilla con toques del clon.
 Start-Sleep -Seconds 20
@@ -119,7 +144,10 @@ Write-Host "Vainilla ID-A: $idA"
 
 # ---------- Instalar clon (deteccion automatica: banco = 'otro prestador') ----------
 $resInst = Join-Path $PaqueteClon 'Resultado-TARemoto.json'
-& powershell -ExecutionPolicy Bypass -File (Join-Path $PaqueteClon 'Instalar-TARemoto.ps1') -Paquete $PaqueteClon -ResultadoPath $resInst | Out-Host
+$argsInst = "-ExecutionPolicy Bypass -File `"" + (Join-Path $PaqueteClon 'Instalar-TARemoto.ps1') + "`" -Paquete `"" + $PaqueteClon + "`" -ResultadoPath `"" + $resInst + "`""
+$rInstC = Invoke-ConTimeout 'powershell.exe' $argsInst 300 'Instalador del clon (Instalar-TARemoto.ps1)'
+Write-Host $rInstC.Output
+if ($rInstC.TimedOut) { Set-Criterio 'E1-0' 'FAIL' 'El instalador del clon no termino en 300 s (timeout declarado del harness)'; throw 'Timeout instalando el clon' }
 $inst = Get-Content $resInst -Raw | ConvertFrom-Json
 $idB = $inst.idClon
 Write-Host "Clon ID-B: $idB (deteccion: $($inst.deteccion), accion: $($inst.accion))"
@@ -179,8 +207,8 @@ Restart-Service RustDesk -Force -ErrorAction SilentlyContinue
 Restart-Service TARemoto -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 8
 $exeC = Join-Path $env:ProgramFiles 'TARemoto\TARemoto.exe'
-$idA2 = (& $exeV --get-id | Out-String).Trim()
-$idB2 = (& $exeC --get-id | Out-String).Trim()
+$idA2 = (Invoke-ConTimeout $exeV '--get-id' 60 'Vainilla --get-id (post reinicio de servicios)').Output
+$idB2 = (Invoke-ConTimeout $exeC '--get-id' 60 'Clon --get-id (post reinicio de servicios)').Output
 if ($auto1 -eq 'Auto' -and $auto2 -eq 'Auto' -and $idA2 -eq $idA -and $idB2 -eq $idB) {
     Set-Criterio 'E1-6' 'PARTIAL' 'Ambos servicios en Automatic y los IDs sobreviven a un reinicio de servicios; el reinicio de Windows completo queda pendiente de Windows real'
 } else {
@@ -192,12 +220,14 @@ Set-Criterio 'E1-7' 'SKIP' 'No ejecutable en CI (sin escritorio interactivo); pe
 
 # E1-8: desinstalacion cruzada limpia + identidad del clon preservada
 $hashAntesDesinst = Get-HashesConfig 'RustDesk'
-& $exeC --uninstall-service 2>$null | Out-Null
+[void](Invoke-ConTimeout $exeC '--uninstall-service' 60 'Clon --uninstall-service')
 Start-Sleep -Seconds 3
 Remove-Item (Join-Path $env:ProgramFiles 'TARemoto') -Recurse -Force -ErrorAction SilentlyContinue
 $s1b = Get-Service RustDesk -ErrorAction SilentlyContinue
 $hashTrasDesinst = Get-HashesConfig 'RustDesk'
-& powershell -ExecutionPolicy Bypass -File (Join-Path $PaqueteClon 'Instalar-TARemoto.ps1') -Paquete $PaqueteClon -ResultadoPath $resInst | Out-Host
+$rInstC2 = Invoke-ConTimeout 'powershell.exe' $argsInst 300 'Instalador del clon (reinstalacion E1-8)'
+Write-Host $rInstC2.Output
+if ($rInstC2.TimedOut) { Set-Criterio 'E1-8' 'FAIL' 'La reinstalacion del clon no termino en 300 s (timeout declarado del harness)'; throw 'Timeout reinstalando el clon' }
 $inst2 = Get-Content $resInst -Raw | ConvertFrom-Json
 if ($s1b.Status -eq 'Running' -and (Test-HashesIguales $hashAntesDesinst $hashTrasDesinst) -and $inst2.idClon -eq $idB) {
     Set-Criterio 'E1-8' 'PASS' "Sin el clon, el vainilla siguio operativo y su config intacta; al reinstalar, el clon recupero el mismo ID-B ($idB)"
