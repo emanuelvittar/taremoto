@@ -29,8 +29,18 @@ on:
 # (taremoto-build): un lab nunca queda encolado detras de un build de
 # release ni compite con otro lab. cancel-in-progress=false: un segundo
 # lab espera su turno, no se pisa con el que esta corriendo.
+# EXCEPCION DOCUMENTADA (27/12/2026): el grupo se renombro a v2 porque la
+# corrida 52068918438 quedo ZOMBIE en el grupo anterior (harness colgado
+# en una llamada sin timeout, ya corregido) y el PAT no tiene permiso
+# Actions para cancelarla (403 verificado): sin el renombre, toda corrida
+# nueva quedaba encolada detras del zombie hasta su timeout de job de
+# 6 h. El zombie no consume API ni runners ajenos (esta bloqueado dentro
+# de su propio job) y su resultado, si alguna vez lo produce, queda
+# SUPERADO por la corrida del grupo v2. La corrida 52080785159 quedo
+# pending en el grupo viejo con el mismo contenido fijo: correra
+# redundante cuando el zombie muera, sin efecto sobre el cierre.
 concurrency:
-  group: taremoto-lab-${{ github.ref }}
+  group: taremoto-lab-v2-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
