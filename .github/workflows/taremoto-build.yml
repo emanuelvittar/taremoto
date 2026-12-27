@@ -12,6 +12,10 @@ name: TARemoto — Build Windows x64
 # (taremoto-lab.yml) para construir una variante de banco; el build de
 # release no los define y usa los valores productivos por defecto del codigo.
 
+concurrency:
+  group: taremoto-build-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
     inputs:
