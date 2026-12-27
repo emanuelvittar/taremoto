@@ -35,7 +35,9 @@ WaitPort
 $ErrorActionPreference = 'Continue'
 "=== $Part, $((Get-CimInstance Win32_OperatingSystem).Caption), installed service, librustdesk $((Get-FileHash "$env:ProgramFiles\RustDesk\librustdesk.dll").Hash.Substring(0,12))"
 if ($Part -eq 'term') {
-  python e2e\t\cases.py "exits()" "half('leave')" "half('kill')" "half('vanish')" "loss(5)" "loss(1, n=60000, rate=512*1024, rcvbuf=8192, label='client reads 512 KiB/s')" "reconnect(3)" "reconnect(1, 'kill')" "wedge('kill')" "wedge('leave')" "wedge('vanish')" "interrupt()" "takeover()" "flood_close()" 2>&1 | Tee-Object "$out\term.txt"
+  python e2e\t\cases.py "exits()" "half('leave')" "half('kill')" "half('vanish')" "loss(5)" "loss(1, n=60000, rate=512*1024, rcvbuf=8192, label='client reads 512 KiB/s')" "reconnect(3)" "reconnect(1, 'kill')" "wedge('kill')" "wedge('leave')" "wedge('vanish')" "interrupt()" "takeover()" "reopen()" "flood_close()" 2>&1 | Tee-Object "$out\term.txt"
+} elseif ($Part -eq 'chain') {
+  python e2e\t\cm.py "user_closes()" "chain(300)" 2>&1 | Tee-Object "$out\cm.txt"
 } else {
   python e2e\t\cm.py "gaps(10)" "user_closes()" 2>&1 | Tee-Object "$out\cm.txt"
   Reconfigure 'click' ''

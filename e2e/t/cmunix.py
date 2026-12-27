@@ -44,5 +44,17 @@ def gaps(rounds, values=(0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0)):
     print(f'TOTAL: {total} sessions, lost {lost}, without a manager {without}', flush=True)
 
 
+def chain(n, seed=1):
+    """Short sessions one after another, 0 to 0.15 s between them, as in #17871."""
+    import random
+    rnd = random.Random(seed); res = collections.Counter(); t0 = time.time()
+    for _ in range(n):
+        try:
+            a = Conn(); a.log_in('desktop', 'viewer'); end = a.hold(rnd.uniform(0.8, 1.6)); res['ENDED: ' + end[0] if end else 'ok'] += 1; a.close()
+        except Exception as e: res[f'{type(e).__name__}: {e}'] += 1
+        time.sleep(rnd.uniform(0, 0.15))
+    print(f'chain of {n} short sessions in {time.time() - t0:.0f} s | {dict(res)}', flush=True)
+
+
 if __name__ == '__main__':
     for call in sys.argv[1:]: eval(call)

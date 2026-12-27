@@ -72,7 +72,7 @@ def gaps(rounds, values=(0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0)):
 
 
 def ends(what, do, kind='desktop'):
-    a = first(kind); shot(what.replace(' ', '-')); print(f'{what}: window shown before: {shown()}', flush=True); t = time.time(); do(); end = a.hold(12)
+    a = first(kind); u.ShowWindow(window()[0], 9); time.sleep(1.5); shot(what.replace(' ', '-')); print(f'{what}: window shown before: {shown()}', flush=True); t = time.time(); do(); end = a.hold(12)
     gone = wait(lambda: not managers(), 20)
     print(f'{what}: session {end[0] + " after " + str(round(time.time() - t, 2)) + " s" if end else "STAYS"}; manager gone {str(gone) + " s later" if gone is not None else "NOT within 20 s"}', flush=True); a.close(); time.sleep(3)
 
@@ -119,6 +119,18 @@ def two_factor(seconds=20):
     if end: print(f'2FA ({ask}): the session is ended while the user types the code: {end[0]} after {end[1]} s', flush=True); a.close(); return
     a.send(pb.Message(auth_2fa=pb.Auth2FA(code=code()))); a.frames = 0; end = a.hold(8)
     print(f'2FA ({ask}): code sent after {seconds} s: {"ended: " + str(end) if end else "session runs, frames " + str(a.frames)}, manager {"shown" if shown() else "NOT SHOWN"}', flush=True); a.close(); time.sleep(3)
+
+
+def chain(n, seed=1):
+    """Short sessions one after another, 0 to 0.15 s between them, as in #17871."""
+    import random
+    rnd = random.Random(seed); res = collections.Counter(); t0 = time.time()
+    for _ in range(n):
+        try:
+            a = Conn(); a.log_in('desktop', 'viewer'); end = a.hold(rnd.uniform(0.8, 1.6)); res['ENDED: ' + end[0] if end else 'ok'] += 1; a.close()
+        except Exception as e: res[f'{type(e).__name__}: {e}'] += 1
+        time.sleep(rnd.uniform(0, 0.15))
+    print(f'chain of {n} short sessions in {time.time() - t0:.0f} s | {dict(res)}', flush=True)
 
 
 if __name__ == '__main__':

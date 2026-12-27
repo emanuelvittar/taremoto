@@ -170,6 +170,19 @@ def detached():
     print(f'terminal closed 2 s before the exit: closed with {t.closed.get(1)} after {time.time() - t0:.2f} s', flush=True); t.leave(); time.sleep(GAP)
 
 
+def reopen():
+    """The network is cut, the client reconnects, closes its window and opens the terminal again."""
+    a = Term(); sid = a.open(1).service_id; ready(a); a.vanish(); time.sleep(1)
+    b = Term(service=sid); b.open(1); b.hold(1); b.leave(); time.sleep(2)
+    c = Term(service=sid); c.open(1); ready(c); c.type(RUN + 'slow' + ENTER); c.until(lambda: 'alldone' in c.text(), 15); miss = lines(c.text(), 20); t0 = time.time(); end = None
+    while time.time() - t0 < 150 and end is None:
+        c.hold(5)
+        if 1 in c.closed: end = f'closed with {c.closed[1]}'; break
+        mark = f'alive{int(time.time())}'; c.type(f"echo {mark[:3]}''{mark[3:]}" + ENTER)
+        if not c.until(lambda: mark in c.text(), 5): end = c.end or 'no answer'
+    print(f'opened again after a cut and a reconnect: {miss} of 20 lines missing, {"works for 150 s" if end is None else f"dead after {time.time() - t0:.0f} s ({end})"}', flush=True); c.leave(); time.sleep(GAP)
+
+
 def interrupt(rate=None, prog='yes', limit=60):
     t = Term(rate=rate, rcvbuf=8192 if rate else None); t.open(); ready(t); t.type(RUN + prog + ENTER); s = server(); t.hold(8); rss = s.memory_info().rss
     t0 = time.time(); t.type(b'\x03'); t.type("echo sto''pped" + ENTER)
