@@ -45,6 +45,7 @@ jobs:
   prep:
     name: Keypair y binarios del hbbs de banco
     runs-on: windows-2022
+    timeout-minutes: 15
     outputs:
       pubkey: ${{ steps.gen.outputs.pubkey }}
     steps:
@@ -85,6 +86,8 @@ jobs:
     name: Build del clon variante banco
     needs: [prep]
     runs-on: windows-2022
+    # El polling interno tiene tope de 120 min; el job corta a los 140.
+    timeout-minutes: 140
     steps:
       - name: Disparar build con overrides de banco y esperar
         shell: pwsh
@@ -155,6 +158,10 @@ jobs:
     name: Coexistencia E1-1..E1-9
     needs: [prep, build-lab]
     runs-on: windows-2022
+    # Iteracion 2 del cierre: la corrida 52068918438 quedo colgada 55+ min
+    # en el harness (llamadas externas sin timeout). El harness ahora trae
+    # Invoke-ConTimeout por llamada y este job corta declarado a los 45.
+    timeout-minutes: 45
     steps:
       - name: Checkout (tools del lab)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
