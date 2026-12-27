@@ -75,6 +75,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Sin checkout en este job, gh no puede inferir el repo desde git:
+          # GH_REPO lo fija explicitamente (si no, "failed to determine base repo").
+          GH_REPO: ${{ github.repository }}
           PUBKEY: ${{ needs.prep.outputs.pubkey }}
         run: |
           $before = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
