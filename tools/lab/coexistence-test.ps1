@@ -98,9 +98,30 @@ function Invoke-ConTimeout($FilePath, $Arguments, $TimeoutSec, $Etiqueta) {
     return @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = ([string]$out).Trim() }
 }
 
+# Iteracion 3 del cierre: en la corrida 52081112400, E1-4 y E1-9
+# fallaron SOLO porque esta funcion devolvio 'sin-db' (ningun *.sqlite3
+# en la RAIZ de $ServerDir), sin ninguna visibilidad del lado servidor:
+# no se sabia si hbbs estaba vivo, donde dejo su base ni que habia en el
+# directorio. La busqueda ahora es recursiva y en dos raices, y la
+# evidencia 'sin-db' se acompana con el diagnostico de Get-DiagnosticoDb.
+function Get-DbPath {
+    foreach ($raiz in @($ServerDir, $PWD.Path)) {
+        $f = Get-ChildItem $raiz -Recurse -File -Include '*.sqlite3', '*.db' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($f) { return $f.FullName }
+    }
+    return $null
+}
+
+function Get-DiagnosticoDb {
+    $vivo = [bool](Get-Process hbbs -ErrorAction SilentlyContinue)
+    $archivos = (Get-ChildItem $ServerDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ','
+    return "hbbs-vivo=$vivo; archivos-en-ServerDir=[$archivos]"
+}
+
 function Get-PeerEnDb($id) {
-    $db = Get-ChildItem $ServerDir -Filter '*.sqlite3' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $db) { return 'sin-db' }
+    $dbPath = Get-DbPath
+    if (-not $dbPath) { return 'sin-db' }
+    $db = Get-Item $dbPath
     $py = @"
 import sqlite3, sys
 con = sqlite3.connect(r'$($db.FullName)')
@@ -118,10 +139,14 @@ print('found' if found else 'missing')
 }
 
 # ---------- Setup: hbbs/hbbr de banco ----------
+# Iteracion 3: la salida de ambos binarios queda en logs dentro de
+# ServerDir (visibilidad del lado servidor) y se verifica que hbbs siga
+# vivo tras el arranque; si murio, el diagnostico queda en la evidencia.
 $pubKey = (Get-Content (Join-Path $ServerDir 'id_ed25519.pub') -Raw).Trim()
-$procHbbs = Start-Process (Join-Path $ServerDir 'hbbs.exe') -WorkingDirectory $ServerDir -PassThru -WindowStyle Hidden
-$procHbbr = Start-Process (Join-Path $ServerDir 'hbbr.exe') -WorkingDirectory $ServerDir -PassThru -WindowStyle Hidden
+$procHbbs = Start-Process (Join-Path $ServerDir 'hbbs.exe') -WorkingDirectory $ServerDir -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ServerDir 'hbbs.log') -RedirectStandardError (Join-Path $ServerDir 'hbbs.err.log')
+$procHbbr = Start-Process (Join-Path $ServerDir 'hbbr.exe') -WorkingDirectory $ServerDir -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $ServerDir 'hbbr.log') -RedirectStandardError (Join-Path $ServerDir 'hbbr.err.log')
 Start-Sleep -Seconds 5
+Write-Host "hbbs de banco vivo tras 5 s: $([bool](Get-Process hbbs -ErrorAction SilentlyContinue))"
 
 # ---------- Instalar vainilla apuntado al banco ----------
 $rInstV = Invoke-ConTimeout $VainillaExe '--silent-install' 300 'Instalador del vainilla (--silent-install)'
@@ -186,7 +211,9 @@ $enDbB = Get-PeerEnDb $idB
 if ($idA -and $idB -and $idA -ne $idB -and $enDbA -eq 'found' -and $enDbB -eq 'found') {
     Set-Criterio 'E1-4' 'PASS' "ID-A=$idA e ID-B=$idB distintos y ambos presentes en la db del hbbs de banco"
 } else {
-    Set-Criterio 'E1-4' 'FAIL' "ID-A=$idA (db: $enDbA) / ID-B=$idB (db: $enDbB)"
+    $diag4 = ''
+    if ($enDbA -eq 'sin-db' -or $enDbB -eq 'sin-db') { $diag4 = ' | ' + (Get-DiagnosticoDb) }
+    Set-Criterio 'E1-4' 'FAIL' "ID-A=$idA (db: $enDbA) / ID-B=$idB (db: $enDbB)$diag4"
 }
 
 # E1-5: contrasenas sin cruces - nivel config en CI (la sesion en vivo exige escritorio)
@@ -248,7 +275,9 @@ $enDbB2 = Get-PeerEnDb $idB
 if ((Test-HashesIguales $hashClonAntes $hashClonDespues) -and $s2b.Status -eq 'Running' -and $enDbB2 -eq 'found') {
     Set-Criterio 'E1-9' 'PASS' 'Re-apuntar el vainilla a otro servidor no toco config, servicio ni registro del clon'
 } else {
-    Set-Criterio 'E1-9' 'FAIL' "Clon: servicio=$($s2b.Status), db=$enDbB2, hashes iguales=$(Test-HashesIguales $hashClonAntes $hashClonDespues)"
+    $diag9 = ''
+    if ($enDbB2 -eq 'sin-db') { $diag9 = ' | ' + (Get-DiagnosticoDb) }
+    Set-Criterio 'E1-9' 'FAIL' "Clon: servicio=$($s2b.Status), db=$enDbB2, hashes iguales=$(Test-HashesIguales $hashClonAntes $hashClonDespues)$diag9"
 }
 
 # ---------- Salida ----------
