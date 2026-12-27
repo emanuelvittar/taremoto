@@ -13,7 +13,11 @@ name: TARemoto — Build Windows x64
 # release no los define y usa los valores productivos por defecto del codigo.
 
 concurrency:
-  group: taremoto-build-${{ github.ref }}
+  # Grupos separados por variante: los builds disparados por el lab
+  # (workflow_dispatch con rendezvous_override, grupo "lab") NO se encolan
+  # con los builds de release (push sin overrides, grupo "release"), ni
+  # viceversa. Dentro de cada variante sigue habiendo serializacion.
+  group: taremoto-build-${{ inputs.rendezvous_override && 'lab' || 'release' }}-${{ github.ref }}
   cancel-in-progress: false
 
 on:

@@ -18,6 +18,14 @@ on:
       - "tools/Instalar-TARemoto.ps1"
       - ".github/workflows/taremoto-lab.yml"
 
+# Grupo de concurrencia PROPIO del lab, separado del de release
+# (taremoto-build): un lab nunca queda encolado detras de un build de
+# release ni compite con otro lab. cancel-in-progress=false: un segundo
+# lab espera su turno, no se pisa con el que esta corriendo.
+concurrency:
+  group: taremoto-lab-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   actions: write
   contents: read
@@ -80,17 +88,36 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PUBKEY: ${{ needs.prep.outputs.pubkey }}
         run: |
+          # NOTA sobre reuso de artefactos: la variante de banco NO se puede
+          # reutilizar de una corrida anterior, porque el job prep genera un
+          # keypair de hbbs NUEVO en cada corrida y el cliente de banco lleva
+          # compilada ESA clave publica (TAREMOTO_SERVER_KEY). Un artefacto
+          # viejo traeria la clave de otro banco y no registraria contra el
+          # hbbs de esta corrida (invalidaria E1-4). Por eso se reconstruye
+          # UNA sola vez por corrida de lab, y ninguna mas.
           $before = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
           gh workflow run taremoto-build.yml -f rendezvous_override=127.0.0.1 -f server_key_override=$env:PUBKEY
           $runId = $null
-          for ($i = 0; $i -lt 30 -and -not $runId; $i++) {
-            Start-Sleep -Seconds 10
+          for ($i = 0; $i -lt 10 -and -not $runId; $i++) {
+            Start-Sleep -Seconds 30
             $latest = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
             if ($latest -and $latest -ne $before) { $runId = $latest }
           }
           if (-not $runId) { throw "No aparecio el run de build" }
-          Write-Host "Esperando al run de build $runId..."
-          gh run watch $runId --exit-status
+          Write-Host "Esperando al run de build $runId (polling cada 60 s, tope 120 min)..."
+          # Polling propio cada 60 s: gh run watch polea cada 3 s y agoto el
+          # rate limit de la API de la instalacion a los ~19 min (runs
+          # 52063818410 / 52063822316). Tope total: 120 min; si se supera,
+          # TIMEOUT declarado (no es un pase ni un fallo del binario).
+          $conclusion = $null
+          for ($i = 0; $i -lt 120 -and -not $conclusion; $i++) {
+            Start-Sleep -Seconds 60
+            $view = (gh run view $runId --json status,conclusion | ConvertFrom-Json)
+            Write-Host "build $runId — status: $($view.status) (minuto $($i + 1)/120)"
+            if ($view.status -eq 'completed') { $conclusion = $view.conclusion }
+          }
+          if (-not $conclusion) { throw "TIMEOUT declarado: el build $runId no completo en 120 min de polling (60 s)" }
+          if ($conclusion -ne 'success') { throw "El build de banco $runId termino con conclusion: $conclusion" }
           gh run download $runId -n taremoto-windows-x64 -D pkg
 
       - name: Upload paquete lab
