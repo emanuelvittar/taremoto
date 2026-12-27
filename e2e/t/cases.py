@@ -183,9 +183,18 @@ def reopen():
     print(f'opened again after a cut and a reconnect: {miss} of 20 lines missing, {"works for 150 s" if end is None else f"dead after {time.time() - t0:.0f} s ({end})"}', flush=True); c.leave(); time.sleep(GAP)
 
 
+def ctrlc():
+    """Ctrl+C in quiet and printing programs, with what the terminal shows afterwards."""
+    for name, cmd in (('sleep', f'{RUN}sleep30'), ('ping', 'ping -t 127.0.0.1'), ('clock', RUN + 'clock'), ('yesfor 40', RUN + 'yesfor 40'), ('Start-Sleep', 'Start-Sleep 30')):
+        t = Term(); t.open(); ready(t); t.type(cmd + ENTER); t.hold(5); t0 = time.time(); t.type(b'\x03'); t.hold(1); t.type("echo sto''pped" + ENTER)
+        try: ok = t.until(lambda: b'stopped' in t.out[1][-4000:], 60)
+        except EOFError as e: ok = False; print('   ', e)
+        print(f'Ctrl+C in {name}: {"%.2f s" % (time.time() - t0) if ok else "no answer in 60 s"} | tail {t.out[1][-90:]!r}', flush=True); t.kill(); time.sleep(GAP)
+
+
 def interrupt(rate=None, prog='yes', limit=60):
     t = Term(rate=rate, rcvbuf=8192 if rate else None); t.open(); ready(t); t.type(RUN + prog + ENTER); s = server(); t.hold(8); rss = s.memory_info().rss
-    t0 = time.time(); t.type(b'\x03'); t.type("echo sto''pped" + ENTER)
+    t0 = time.time(); t.type(b'\x03'); WIN and t.hold(1); t.type("echo sto''pped" + ENTER)  # Windows drops input that is waiting when Ctrl+C comes
     try: ok = t.until(lambda: b'stopped' in t.out[1][-4000:], limit)
     except EOFError as e: ok = False; print('   ', e)
     print(f'Ctrl+C while {prog} prints{f", client reads {rate >> 10} KiB/s" if rate else ""}: {"%.2f s" % (time.time() - t0) if ok else f"no answer in {limit} s"} | server memory {rss >> 20} MiB', flush=True); t.kill(); time.sleep(GAP)

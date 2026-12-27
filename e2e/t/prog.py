@@ -9,6 +9,8 @@ elif what == 'slow':     # 20 numbered lines, 50 ms apart
     for i in range(20):
         print('<%08d>' % i, flush=True); time.sleep(0.05)
     print('all' + 'done', flush=True)
+elif what == 'sleep30':
+    time.sleep(30)
 elif what == 'clock':
     while True:
         print(time.time(), flush=True); time.sleep(0.2)
