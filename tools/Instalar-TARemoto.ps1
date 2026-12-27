@@ -9,8 +9,14 @@
 #     clon se instala EN PARALELO, con su propio servicio/config/ID.
 #   - Si no hay RustDesk: se instala solo el clon.
 # La deteccion es por la CONFIGURACION existente (custom-rendezvous-server /
-# relay-server / key en RustDesk2.toml del perfil de servicio o de usuario),
-# nunca por la sola presencia del programa.
+# relay-server / key en RustDesk2.toml de los perfiles de servicio o de
+# usuario), nunca por la sola presencia del programa.
+# OJO rutas (fix 27/12/2026, hallado en la prueba en Windows real de Tufi):
+# RustDesk 1.5.5 guarda RustDesk2.toml en AppData\Roaming\RustDesk\config\,
+# NO en la raiz de Roaming\RustDesk (versiones viejas). Se buscan AMBAS
+# rutas, y tambien en los perfiles de servicio (systemprofile y
+# NetworkService, ademas de LocalService): la config que manda es la del
+# perfil bajo el que corre el servicio.
 #
 # La identidad del clon (TARemoto.toml en su carpeta de config) se PRESERVA
 # siempre: este script nunca borra las carpetas de config de TARemoto, asi
@@ -45,12 +51,29 @@ $resultado = [ordered]@{
 }
 
 function Get-RustDeskConfigPaths {
-    $paths = @()
-    $svc = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Roaming\RustDesk\RustDesk2.toml'
-    if (Test-Path $svc) { $paths += $svc }
+    # Busca RustDesk2.toml en las dos rutas conocidas (raiz de Roaming\
+    # RustDesk y subcarpeta config\, que es la de 1.5.5) sobre: perfiles de
+    # servicio (LocalService, NetworkService, systemprofile en System32 y
+    # SysWOW64) y todos los perfiles de usuario.
+    $rel = @(
+        'AppData\Roaming\RustDesk\RustDesk2.toml',
+        'AppData\Roaming\RustDesk\config\RustDesk2.toml'
+    )
+    $bases = @(
+        (Join-Path $env:SystemRoot 'ServiceProfiles\LocalService'),
+        (Join-Path $env:SystemRoot 'ServiceProfiles\NetworkService'),
+        (Join-Path $env:SystemRoot 'System32\config\systemprofile'),
+        (Join-Path $env:SystemRoot 'SysWOW64\config\systemprofile')
+    )
     foreach ($u in Get-ChildItem (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction SilentlyContinue) {
-        $p = Join-Path $u.FullName 'AppData\Roaming\RustDesk\RustDesk2.toml'
-        if (Test-Path $p) { $paths += $p }
+        $bases += $u.FullName
+    }
+    $paths = @()
+    foreach ($b in $bases) {
+        foreach ($r in $rel) {
+            $p = Join-Path $b $r
+            if (Test-Path $p) { $paths += $p }
+        }
     }
     return $paths
 }
