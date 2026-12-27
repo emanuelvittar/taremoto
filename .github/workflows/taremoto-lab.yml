@@ -8,6 +8,13 @@ name: TARemoto — Lab de coexistencia (E1-1..E1-9)
 #      (rendezvous 127.0.0.1 + clave del banco) y descarga el artefacto.
 #   3) lab: instala vainilla 1.5.5 oficial + clon en el runner y corre
 #      tools/lab/coexistence-test.ps1 (criterios E1-1..E1-9).
+#
+# Ajuste 27/12/2026 (cierre del lab, informe Etapa 1-A §9): la espera del
+# build de banco usa polling propio cada 60 s con tope de 120 min (gh run
+# watch poleaba cada 3 s y agotaba el rate limit de la API), y los grupos
+# de concurrencia quedaron separados: lab (este workflow) vs release/lab
+# en taremoto-build. Este comentario, al tocar un path del trigger push,
+# dispara la corrida completa del lab con el pipeline ya ajustado.
 
 on:
   workflow_dispatch:
@@ -97,22 +104,40 @@ jobs:
           # UNA sola vez por corrida de lab, y ninguna mas.
           $before = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
           gh workflow run taremoto-build.yml -f rendezvous_override=127.0.0.1 -f server_key_override=$env:PUBKEY
+          # Descubrimiento acotado: el run buscado es el workflow_dispatch
+          # cuyo headSha es el de ESTA corrida del lab. Sin este filtro, la
+          # busqueda "el ultimo distinto" puede enganchar un build ajeno
+          # (release por push u otro dispatch viejo encolado) y esperar — o
+          # descargar — un artefacto que no es el de este banco (paso en la
+          # corrida 52067911053, contaminada por builds ajenos simultaneos).
           $runId = $null
           for ($i = 0; $i -lt 10 -and -not $runId; $i++) {
             Start-Sleep -Seconds 30
-            $latest = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
-            if ($latest -and $latest -ne $before) { $runId = $latest }
+            $runs = (gh run list --workflow taremoto-build.yml --limit 10 --json databaseId,headSha,event | ConvertFrom-Json)
+            $match = $runs | Where-Object { $_.event -eq 'workflow_dispatch' -and $_.headSha -eq $env:GITHUB_SHA -and $_.databaseId -ne $before } | Select-Object -First 1
+            if ($match) { $runId = $match.databaseId }
           }
-          if (-not $runId) { throw "No aparecio el run de build" }
+          if (-not $runId) { throw "No aparecio el run de build de banco (dispatch con headSha $env:GITHUB_SHA)" }
           Write-Host "Esperando al run de build $runId (polling cada 60 s, tope 120 min)..."
           # Polling propio cada 60 s: gh run watch polea cada 3 s y agoto el
           # rate limit de la API de la instalacion a los ~19 min (runs
           # 52063818410 / 52063822316). Tope total: 120 min; si se supera,
           # TIMEOUT declarado (no es un pase ni un fallo del binario).
           $conclusion = $null
+          $erroresSeguidos = 0
           for ($i = 0; $i -lt 120 -and -not $conclusion; $i++) {
             Start-Sleep -Seconds 60
-            $view = (gh run view $runId --json status,conclusion | ConvertFrom-Json)
+            # Si gh falla (p. ej. rate limit), NO girar en silencio hasta el
+            # tope: 5 fallos seguidos de la API cortan con error declarado.
+            $raw = gh run view $runId --json status,conclusion 2>$null
+            if ($LASTEXITCODE -ne 0 -or -not $raw) {
+              $erroresSeguidos++
+              Write-Host "build $runId — gh run view fallo (intento $erroresSeguidos/5, minuto $($i + 1)/120)"
+              if ($erroresSeguidos -ge 5) { throw "gh run view fallo 5 veces seguidas consultando el build $runId (posible rate limit de la API)" }
+              continue
+            }
+            $erroresSeguidos = 0
+            $view = ($raw | ConvertFrom-Json)
             Write-Host "build $runId — status: $($view.status) (minuto $($i + 1)/120)"
             if ($view.status -eq 'completed') { $conclusion = $view.conclusion }
           }
