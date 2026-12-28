@@ -40,6 +40,16 @@ que hace barato el merge de futuras versiones de RustDesk.
 | `BUILTIN_SETTINGS` | `disable-change-permanent-password` | `Y` | La contraseña permanente es la preset de flota y no se cambia desde la app |
 | `HARD_SETTINGS` | `password` / `salt` | `option_env!("TAREMOTO_PRESET_PASSWORD_STORAGE")` / `..._SALT"`, solo si el build los define | Preset de contraseña permanente en el formato de upstream: storage = `"00" + base64(SHA256(password ‖ salt))`. El secreto entra por CI (secret de Actions) y **jamás** está en el repo. Si el build no lo define, el clon queda sin preset (la contraseña se fija por instalador, como en los kits actuales). |
 
+## Branding TechAlliance (aprobado por Ema el 27/12/2026, «Avanza con todo»)
+
+Solo recursos, textos y colores: `APP_NAME` (`TARemoto`) intacto — cero impacto en IDs, rutas de config ni coexistencia. Paleta muestreada del logo oficial: azul `#2A54A4`, magenta `#C6197C`, magenta vivo `#CD1687`. Diseño y maquetas aprobadas en `branding/` del workspace (BRANDING.md).
+
+| # | Archivo | Cambio | Motivo |
+|---|---|---|---|
+| B1 | `res/icon.ico`, `res/tray-icon.ico`, `res/icon.png`, `res/mac-icon.png`, `res/128x128.png`, `res/128x128@2x.png`, `res/64x64.png`, `res/32x32.png`, `flutter/assets/icon.svg` | Icono de la app reemplazado por el monograma oficial de TechAlliance (pastilla blanca con filete azul; multirresolución 16–1024 generado desde el logo, sin redibujar) | Identidad visual propia en ejecutable, bandeja, accesos directos y launcher Android |
+| B2 | `res/logo.svg`, `res/logo-header.svg` | Logo de la UI reemplazado por el monograma / logo completo «TECH ALLIANCE» (PNG oficial embebido en SVG, sin redibujar) | Marca TechAlliance en las superficies que muestran el logo |
+| B3 | `src/ui/common.css`, `src/ui/ab.tis`, `src/ui/msgbox.tis`, `src/ui/index.tis`, `src/ui/header.tis` | Acentos sciter con la paleta: `var(button)` → `#C6197C` (magenta = acción principal, p. ej. Conectar), `var(accent)` → `#2A54A4` (azul = identidad/estados), fondo del cuadro About → `#2A54A4`, nombre visible «TechAlliance Remoto» en el menú y título del About (solo display; `get_app_name()` y el esquema `taremoto://` no cambian) | Cosmética de marca en la UI clásica sin tocar lógica |
+
 ## Herramientas (`tools/`)
 
 | # | Archivo | Cambio | Motivo |
@@ -52,5 +62,5 @@ que hace barato el merge de futuras versiones de RustDesk.
 - El protocolo, el rendezvous mediator y la criptografía: idénticos a upstream.
 - El servidor: se reutiliza el hbbs/hbbr 1.1.16 ya desplegado (con su parche KeyExchange del lado servidor, que no es parte de este fork).
 - `get_auto_id()`, `update_id()` y el resto de `hbb_common`: intactos salvo H1/H2.
-- Los textos e iconos con marca RustDesk dentro de la UI clásica: pendientes de reemplazo cosmético (sin impacto funcional ni de coexistencia; el servicio, la config y la identidad ya son propios).
+- Los textos e iconos con marca RustDesk dentro de la UI clásica: reemplazados por el branding TechAlliance (B1–B3, 27/12/2026). Quedan referencias internas a RustDesk donde son funcionales o de atribución AGPL (licencia, créditos de upstream en el About), sin impacto funcional ni de coexistencia.
 - El instalador MSI de upstream (`res/msi/`): el clon no se distribuye por MSI; lo instala `tools/Instalar-TARemoto.ps1` con manifiesto de hashes.
