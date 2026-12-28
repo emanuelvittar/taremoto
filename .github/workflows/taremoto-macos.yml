@@ -10,6 +10,10 @@ name: TARemoto — Build macOS
 # Workflow separado del de Windows para poder iterar macOS sin recompilar
 # Windows: los jobs vivieron un dia en taremoto-build.yml y se mudaron aca
 # (28/12/2026) tras la cancelacion en cola de los runners macos-26.
+# Los labels macos-26/macos-26-intel quedaron cancelados en cola dos veces
+# seguidas en esta cuenta (28/12/2026, ~15 min sin runner asignado), asi que
+# los jobs usan la generacion Sequoia: macos-15 (Apple Silicon) y
+# macos-15-intel (Intel), de disponibilidad general.
 
 concurrency:
   group: taremoto-macos-${{ github.ref }}
@@ -64,7 +68,7 @@ jobs:
         job:
           - {
               target: x86_64-apple-darwin,
-              os: macos-26-intel,
+              os: macos-15-intel,
               extra-build-args: "",
               extra-cargo-features: "",
               arch: x86_64,
@@ -72,7 +76,7 @@ jobs:
             }
           - {
               target: aarch64-apple-darwin,
-              os: macos-26,
+              os: macos-15,
               extra-build-args: "--screencapturekit",
               extra-cargo-features: ",screencapturekit",
               arch: aarch64,
