@@ -10,8 +10,12 @@ name: TARemoto — Build Android
 # ANDROID_ALIAS, ANDROID_KEY_STORE_PASSWORD, ANDROID_KEY_PASSWORD), siempre
 # el mismo, para que las actualizaciones se instalen encima.
 # Los jobs son los build-rustdesk-android{,-universal} de flutter-build.yml
-# de upstream, adaptados: matriz ampliada a i686 (x86), UPLOAD_ARTIFACT fijo
+# de upstream, con UPLOAD_ARTIFACT fijo
 # en true, sin publicacion a GitHub Releases (la distribucion es por el ERP).
+# Nota x86 (i686): Flutter no compila release para la ABI x86 de 32 bits
+# ("Cannot build release mode for x86 ABI", verificado en el run 52329236043:
+# la libreria Rust i686 compilo, el paso de Flutter no). Las ABIs publicadas
+# son las de upstream: arm64-v8a, armeabi-v7a y x86_64, mas el universal.
 # No se llama a flutter-build.yml completo porque arrastraria jobs de otras
 # plataformas y secretos de upstream que el fork no tiene.
 
@@ -68,13 +72,6 @@ jobs:
           - {
               arch: x86_64,
               target: x86_64-linux-android,
-              os: ubuntu-24.04,
-              reltype: release,
-              suffix: "",
-            }
-          - {
-              arch: x86,
-              target: i686-linux-android,
               os: ubuntu-24.04,
               reltype: release,
               suffix: "",
