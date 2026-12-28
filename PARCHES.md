@@ -59,6 +59,12 @@ Solo recursos, textos y colores: `APP_NAME` (`TARemoto`) intacto — cero impact
 
 | T3 | `tools/Instalar-TARemoto.ps1` (`Stop-ClonPrevio`, llamada desde `Install-Clon`) | Fix de actualización (27/12/2026): antes de copiar los binarios, si ya hay un clon instalado se detiene su servicio y se cierran sus procesos | Hallado al propagar la rev. 4 (branding) sobre YAMIL y NADIM: con el servicio TARemoto corriendo, su `.exe` queda bloqueado y el `Copy-Item` moría con «está siendo utilizado en otro proceso» — la ruta de actualización sobre el propio clon nunca se había ejercitado (las migraciones eran instalaciones nuevas). La identidad/config no se toca: el clon recupera el mismo ID al reinstalar el servicio. Sin este fix, ninguna actualización futura del clon (branding o versión) podría propagarse. Script en ASCII puro. |
 
+## CI del fork (`.github/workflows/`)
+
+| # | Archivo | Cambio | Motivo |
+|---|---|---|---|
+| C1 | `.github/workflows/ci.yml`, `flutter-ci.yml`, `flutter-nightly.yml`, `update-webpki-roots.yml` | Triggers automáticos eliminados (28/12/2026): quedan solo con `workflow_dispatch` (manual); los `jobs` no se tocaron | Workflows heredados de upstream: se disparaban con cada push a `master` (el nightly y el de raíces también por `schedule`) y morían «at startup» sin correr ningún job — el build del clon es la variante clásica sciter (`taremoto-build.yml`), no Flutter — inundando la casilla de correos de falla y tapando las fallas reales de nuestros workflows. Quedan disponibles para correrlos a mano el día que hagan falta (Android/Mac). `taremoto-build.yml` y `taremoto-lab.yml` no se tocaron. |
+
 ## Lo que NO se tocó (a propósito)
 
 - El protocolo, el rendezvous mediator y la criptografía: idénticos a upstream.
