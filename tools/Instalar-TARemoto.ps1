@@ -155,7 +155,28 @@ function Remove-VanillaRustDesk {
     if (Test-Path $instDir) { Remove-Item $instDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+function Stop-ClonPrevio {
+    # Actualizacion sobre un clon ya instalado (fix T3, hallado al
+    # propagar la rev. 4 con branding, 27/12/2026): si el servicio
+    # TARemoto esta corriendo, su .exe queda bloqueado y el Copy-Item de
+    # Install-Clon muere con "esta siendo utilizado en otro proceso".
+    # Se detiene el servicio y se cierran los procesos del clon ANTES de
+    # copiar; la identidad (config) no se toca, asi el clon recupera el
+    # mismo ID al reinstalar el servicio.
+    $svc = Get-ServiceSafe 'TARemoto'
+    if ($svc -and $svc.Status -ne 'Stopped') {
+        Write-Host '[INSTALADOR] Clon ya instalado: deteniendo su servicio para actualizar'
+        try { Stop-Service -Name 'TARemoto' -Force -ErrorAction SilentlyContinue } catch {}
+        Start-Sleep -Seconds 3
+    }
+    Get-Process -Name 'TARemoto' -ErrorAction SilentlyContinue | ForEach-Object {
+        try { $_.Kill() } catch {}
+    }
+    Start-Sleep -Seconds 2
+}
+
 function Install-Clon {
+    Stop-ClonPrevio
     New-Item -ItemType Directory -Force -Path $DirInstClon | Out-Null
     Copy-Item (Join-Path $Paquete 'TARemoto.exe') $ExeClon -Force
     $dll = Join-Path $Paquete 'sciter.dll'
