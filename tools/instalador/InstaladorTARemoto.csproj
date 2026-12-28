@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Instalador grafico autocontenido de TARemoto (ver InstaladorTARemoto.cs).
+    Destino: .NET Framework 4.6.2 (de fabrica en Server 2016 / Win10 / Win11).
+
+    Build (por arquitectura, con el payload FIRMADO de esa arquitectura):
+      dotnet build tools/instalador/InstaladorTARemoto.csproj -c Release `
+        -p:PayloadDir=<dir con TARemoto.exe, sciter.dll e Instalar-TARemoto.ps1> `
+        -p:PlatformTarget=x64 -p:OutputPath=<dir de salida>
+
+    El payload se embebe como recursos (payload.*). Sin PayloadDir el
+    build falla a proposito: un instalador sin payload no tiene sentido.
+    En Linux compila igual gracias a Microsoft.NETFramework.ReferenceAssemblies
+    (el paquete se referencia solo para desarrollo/CI; no agrega ninguna
+    dependencia al exe resultante).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net462</TargetFramework>
+    <RootNamespace>InstaladorTARemoto</RootNamespace>
+    <AssemblyName>InstaladorTARemoto</AssemblyName>
+    <LangVersion>7.3</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>taremoto.ico</ApplicationIcon>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PayloadDir)' != ''">
+    <EmbeddedResource Include="$(PayloadDir)\TARemoto.exe" LogicalName="payload.TARemoto.exe" />
+    <EmbeddedResource Include="$(PayloadDir)\sciter.dll" LogicalName="payload.sciter.dll" />
+    <EmbeddedResource Include="$(PayloadDir)\Instalar-TARemoto.ps1" LogicalName="payload.Instalar-TARemoto.ps1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+  </ItemGroup>
+
+  <Target Name="ValidarPayload" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(PayloadDir)' == ''" Text="Falta -p:PayloadDir=&lt;dir con TARemoto.exe, sciter.dll e Instalar-TARemoto.ps1&gt;: el instalador sin payload no se construye." />
+  </Target>
+
+</Project>
