@@ -1,0 +1,270 @@
+name: TARemoto — Build macOS
+
+# Build macOS del clon TechAlliance Remoto (fork de RustDesk 1.5.5, AGPL-3.0).
+# La app macOS de upstream es la variante Flutter (no hay build sciter para
+# macOS): jobs separados por arquitectura, como el job build-for-macOS de
+# flutter-build.yml — x86_64 en runner Intel y aarch64 en runner Apple
+# Silicon; upstream no produce binario universal.
+# Sin Developer ID: la app sale sin firmar ni notarizar y se instala a mano
+# (ver LEEME del kit Mac en el ERP).
+# Workflow separado del de Windows para poder iterar macOS sin recompilar
+# Windows: los jobs vivieron un dia en taremoto-build.yml y se mudaron aca
+# (28/12/2026) tras la cancelacion en cola de los runners macos-26.
+
+concurrency:
+  group: taremoto-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - "libs/**"
+      - "flutter/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.py"
+      - ".github/patches/**"
+      - ".github/workflows/bridge.yml"
+      - ".github/workflows/taremoto-macos.yml"
+
+env:
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VERSION: "1.5.5"
+  MAC_RUST_VERSION: "1.81" # requerido por cidre en macOS (ver flutter-build.yml de upstream)
+  FLUTTER_VERSION: "3.24.5"
+  FLUTTER_MACOS_ARM_VERSION: "3.44.9" # solo arm64; x86_64 queda en FLUTTER_VERSION
+
+jobs:
+  generate-bridge:
+    # Bridge flutter-rust-bridge que necesita el build macOS (mismo workflow
+    # reusable de upstream que usa flutter-build.yml).
+    name: flutter-rust-bridge (para macOS)
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build-macos:
+    # App macOS del clon: es la variante Flutter (upstream no tiene build
+    # sciter para macOS). Jobs separados por arquitectura, como upstream en
+    # su job build-for-macOS de flutter-build.yml: x86_64 en runner Intel
+    # con Flutter 3.24.5 y aarch64 en runner Apple Silicon con Flutter
+    # 3.44.9; NO hay binario universal en el flujo de upstream.
+    # Sin Developer ID: la app sale sin firmar/notarizar (los pasos de
+    # firma de upstream quedan fuera a proposito) y se instala a mano.
+    name: ${{ matrix.job.target }} (${{ matrix.job.os }})
+    runs-on: ${{ matrix.job.os }}
+    needs: [generate-bridge]
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - {
+              target: x86_64-apple-darwin,
+              os: macos-26-intel,
+              extra-build-args: "",
+              extra-cargo-features: "",
+              arch: x86_64,
+              vcpkg-triplet: x64-osx,
+            }
+          - {
+              target: aarch64-apple-darwin,
+              os: macos-26,
+              extra-build-args: "--screencapturekit",
+              extra-cargo-features: ",screencapturekit",
+              arch: aarch64,
+              vcpkg-triplet: arm64-osx,
+            }
+    steps:
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install build runtime
+        run: |
+          # Solo pkg-config (create-dmg no hace falta: el paquete es un
+          # .zip hecho con ditto, que preserva el bundle tal cual).
+          if command -v pkg-config &>/dev/null; then
+              echo "pkg-config is already installed"
+          else
+              brew install pkg-config
+          fi
+
+      - name: Install NASM
+        run: |
+          # NASM 2.16.x oficial: el de brew es 3.x, incompatible (igual que upstream).
+          wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip nasm-2.16.03-macosx.zip
+          sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+          nasm --version
+
+      - name: Install flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_MACOS_ARM_VERSION || env.FLUTTER_VERSION }}
+
+      - name: Keep CocoaPods for Flutter 3.44 (arm64)
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        run: flutter config --no-enable-swift-package-manager
+
+      - name: Patch flutter
+        if: ${{ matrix.job.arch == 'x86_64' }}
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          if [[ "3.24.5" == ${{env.FLUTTER_VERSION}} ]]; then
+            git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          fi
+
+      - name: Workaround for flutter issue
+        shell: bash
+        run: |
+          cd "$(dirname "$(which flutter)")"
+          # https://github.com/flutter/flutter/issues/133533
+          sed -i -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' ../packages/flutter/lib/src/scheduler/binding.dart
+          grep -n '_setFramesEnabledState(false);' ../packages/flutter/lib/src/scheduler/binding.dart
+
+      - name: Patch RustDesk sources for Flutter 3.44 (arm64)
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        shell: bash
+        run: |
+          brew install gnu-sed
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+          components: "rustfmt"
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+          path: ./
+
+      - name: Setup vcpkg with Github Actions binary cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+          head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
+
+      - name: Compute preset fleet password storage
+        shell: bash
+        env:
+          FLEET_PASSWORD: ${{ secrets.TAREMOTO_FLEET_PASSWORD }}
+          PRESET_SALT: ${{ secrets.TAREMOTO_PRESET_SALT }}
+        run: |
+          if [ -z "$FLEET_PASSWORD" ] || [ -z "$PRESET_SALT" ]; then
+            echo "Falta el secret TAREMOTO_FLEET_PASSWORD o TAREMOTO_PRESET_SALT"
+            exit 1
+          fi
+          # storage preset de upstream: "00" + base64( SHA256(password || salt) )
+          hex=$(printf '%s' "${FLEET_PASSWORD}${PRESET_SALT}" | shasum -a 256 | awk '{print $1}')
+          storage="00$(printf '%s' "$hex" | xxd -r -p | base64)"
+          echo "TAREMOTO_PRESET_PASSWORD_STORAGE=$storage" >> "$GITHUB_ENV"
+          echo "TAREMOTO_PRESET_PASSWORD_SALT=$PRESET_SALT" >> "$GITHUB_ENV"
+          echo "Preset storage calculado (longitud ${#storage}); el valor no se imprime."
+
+      - name: Build TARemoto macOS (build.py de upstream)
+        shell: bash
+        env:
+          TAREMOTO_RENDEZVOUS_SERVER: ${{ inputs.rendezvous_override }}
+          TAREMOTO_SERVER_KEY: ${{ inputs.server_key_override }}
+        run: |
+          if [ -z "$TAREMOTO_RENDEZVOUS_SERVER" ]; then unset TAREMOTO_RENDEZVOUS_SERVER; fi
+          if [ -z "$TAREMOTO_SERVER_KEY" ]; then unset TAREMOTO_SERVER_KEY; fi
+          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY
+          if [ "${{ matrix.job.target }}" = "aarch64-apple-darwin" ]; then
+            MIN_MACOS_VERSION="12.3"
+            sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
+            sed -i -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile
+            sed -i -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS_VERSION}\"/" Cargo.toml
+            sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+            echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> "$GITHUB_ENV"
+          fi
+          ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
+
+      - name: Package (app TARemoto.app en .zip con ditto)
+        shell: bash
+        env:
+          ARCH: ${{ matrix.job.arch }}
+        run: |
+          APP_SRC="./flutter/build/macos/Build/Products/Release/RustDesk.app"
+          test -d "$APP_SRC"
+          ver="$("$APP_SRC/Contents/MacOS/RustDesk" --version | tr -d '[:space:]')"
+          echo "App --version: $ver"
+          if [ "$ver" != "$VERSION" ]; then
+            echo "Version inesperada: $ver"
+            exit 1
+          fi
+          mkdir -p pkg
+          rm -rf pkg/TARemoto.app
+          ditto "$APP_SRC" "pkg/TARemoto.app"
+          # ditto -c -k preserva symlinks y resource forks del bundle
+          # (un zip comun los rompe, como advierte upstream para el .dmg).
+          ditto -c -k --sequesterRsrc --keepParent "pkg/TARemoto.app" "pkg/TARemoto-${ARCH}.zip"
+          rm -rf pkg/TARemoto.app
+          python3 - <<'PYEOF'
+          import hashlib, json, os, datetime
+          arch = os.environ["ARCH"]
+          fname = "TARemoto-%s.zip" % arch
+          path = os.path.join("pkg", fname)
+          h = hashlib.sha256()
+          with open(path, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          manifest = {
+              "product": "TechAlliance Remoto (TARemoto)",
+              "upstream": "RustDesk 1.5.5 (AGPL-3.0)",
+              "version": os.environ["VERSION"],
+              "arch": arch,
+              "built": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "signed": "sin firmar (sin Developer ID): instalacion manual",
+              "files": [{"name": fname, "sha256": h.hexdigest(), "size": os.path.getsize(path)}],
+          }
+          with open("pkg/manifest.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+          print(json.dumps(manifest, indent=2))
+          PYEOF
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: taremoto-macos-${{ matrix.job.arch }}
+          path: pkg
