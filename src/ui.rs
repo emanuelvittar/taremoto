@@ -127,6 +127,7 @@ pub fn start(args: &mut [String]) {
             == "true";
     } else if (args[0] == "--connect"
         || args[0] == "--file-transfer"
+        || args[0] == "--view-camera"
         || args[0] == "--port-forward"
         || args[0] == "--rdp")
         && args.len() > 1
