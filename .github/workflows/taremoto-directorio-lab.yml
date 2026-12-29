@@ -219,3 +219,5 @@ jobs:
             proxy-run1.log
             proxy-stdout.log
             proxy-stderr.log
+
+# Re-disparo con el harness v2 completo en el arbol (2026-12-29).
