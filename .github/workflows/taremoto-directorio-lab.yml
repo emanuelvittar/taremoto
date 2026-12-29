@@ -13,6 +13,16 @@ name: TARemoto — Lab del Directorio (D1+D2)
 #      libreta y un access_token en la config del cliente, abre la GUI y
 #      verifica la secuencia de requests (tools/lab/directorio-test.ps1,
 #      criterios DIR-0..DIR-4).
+#
+# Incidente 29/12/2026 (primera corrida, 52537648158): el lab se disparo a
+# la vez que dos corridas del lab de coexistencia (los pushes de
+# tools/lab/** tambien son trigger de ese workflow) y los tres build-lab
+# despacharon builds de banco al mismo grupo de concurrencia de
+# taremoto-build (un solo pendiente por grupo: el tercero cancela al que
+# esperaba). Los tres labs trackearon dispatches ajenos/cancelados y
+# fallaron en el paso de espera, sin llegar a correr sus harness; los
+# builds despachados en si terminaron success. Al re-disparar este lab,
+# cuidar que no haya otro lab corriendo en simultaneo.
 
 on:
   workflow_dispatch:
