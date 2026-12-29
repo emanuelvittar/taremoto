@@ -221,3 +221,6 @@ jobs:
             proxy-stderr.log
 
 # Re-disparo con el harness v2 completo en el arbol (2026-12-29).
+# Harness v3 (2026-12-29): suma DIR-5, el deep-link
+# taremoto://connection/new/<id> contra el exe compilado (traduccion de
+# uni-links en core_main/common.rs, parche DL1).
