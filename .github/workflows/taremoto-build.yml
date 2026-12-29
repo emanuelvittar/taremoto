@@ -31,6 +31,10 @@ on:
         description: "Solo lab: clave publica del hbbs de banco"
         required: false
         default: ""
+      api_server_override:
+        description: "Solo lab: URL del API de banco (vacio = produccion)"
+        required: false
+        default: ""
   push:
     branches: [master]
     paths:
@@ -127,13 +131,15 @@ jobs:
         env:
           TAREMOTO_RENDEZVOUS_SERVER: ${{ inputs.rendezvous_override }}
           TAREMOTO_SERVER_KEY: ${{ inputs.server_key_override }}
+          TAREMOTO_API_SERVER: ${{ inputs.api_server_override }}
         run: |
           # Si los inputs de lab vienen vacios, option_env! los ve como Some("")
           # en tiempo de compilacion: hay que quitarlos del entorno para que
           # el codigo use los defaults productivos.
           if [ -z "$TAREMOTO_RENDEZVOUS_SERVER" ]; then unset TAREMOTO_RENDEZVOUS_SERVER; fi
           if [ -z "$TAREMOTO_SERVER_KEY" ]; then unset TAREMOTO_SERVER_KEY; fi
-          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY
+          if [ -z "$TAREMOTO_API_SERVER" ]; then unset TAREMOTO_API_SERVER; fi
+          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY TAREMOTO_API_SERVER
           python3 res/inline-sciter.py
           cargo build --locked --features inline,vram,hwcodec --release --bins
 
@@ -253,12 +259,14 @@ jobs:
         env:
           TAREMOTO_RENDEZVOUS_SERVER: ${{ inputs.rendezvous_override }}
           TAREMOTO_SERVER_KEY: ${{ inputs.server_key_override }}
+          TAREMOTO_API_SERVER: ${{ inputs.api_server_override }}
         run: |
           # Igual que el job x64: sin overrides de lab en el entorno, el
           # codigo usa los defaults productivos.
           if [ -z "$TAREMOTO_RENDEZVOUS_SERVER" ]; then unset TAREMOTO_RENDEZVOUS_SERVER; fi
           if [ -z "$TAREMOTO_SERVER_KEY" ]; then unset TAREMOTO_SERVER_KEY; fi
-          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY
+          if [ -z "$TAREMOTO_API_SERVER" ]; then unset TAREMOTO_API_SERVER; fi
+          export TAREMOTO_RENDEZVOUS_SERVER TAREMOTO_SERVER_KEY TAREMOTO_API_SERVER
           python3 res/inline-sciter.py
           # Parche sciter x86 de upstream: rama dyn_x86 de rust-sciter y su
           # commit fijado (el lock se actualiza solo para ese paquete).
