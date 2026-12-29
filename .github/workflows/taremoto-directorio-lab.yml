@@ -33,9 +33,13 @@ on:
       - "src/ui/ab.tis"
       - "src/ui/common.tis"
       - "src/ui.rs"
-      - "tools/lab/directorio-test.ps1"
       - "tools/lab/api-proxy.py"
       - ".github/workflows/taremoto-directorio-lab.yml"
+    # tools/lab/directorio-test.ps1 NO es trigger a proposito: ese path
+    # tambien dispara el lab de coexistencia (trigger tools/lab/**) y las
+    # corridas simultaneas se contaminan entre si (ver el incidente de la
+    # primera corrida). Para re-correr el lab tras tocar el harness, tocar
+    # este workflow.
 
 # Grupo propio, separado del lab de coexistencia y de los builds: un lab
 # nunca queda encolado detras de otro frente ni compite con el.
@@ -107,15 +111,23 @@ jobs:
           API_SERVER: ${{ env.API_SERVER_LAB }}
         run: |
           $before = (gh run list --workflow taremoto-build.yml --limit 1 --json databaseId | ConvertFrom-Json).databaseId
-          gh workflow run taremoto-build.yml -f rendezvous_override=127.0.0.1 -f server_key_override=$env:PUBKEY -f api_server_override=$env:API_SERVER
-          # El run buscado es el workflow_dispatch con el headSha de ESTA
-          # corrida del lab (mismo criterio que el lab de coexistencia).
+          # Iteracion 2: el ID del run se captura de la URL que imprime el
+          # propio `gh workflow run`. La re-busqueda por headSha de la
+          # primera version engancho el dispatch de OTRO lab simultaneo
+          # (todos comparten el headSha de master) y espero un build que
+          # despues fue cancelado por el grupo de concurrencia.
+          $dispatchOut = gh workflow run taremoto-build.yml -f rendezvous_override=127.0.0.1 -f server_key_override=$env:PUBKEY -f api_server_override=$env:API_SERVER
+          Write-Host "Dispatch: $dispatchOut"
           $runId = $null
-          for ($i = 0; $i -lt 10 -and -not $runId; $i++) {
-            Start-Sleep -Seconds 30
-            $runs = (gh run list --workflow taremoto-build.yml --limit 10 --json databaseId,headSha,event | ConvertFrom-Json)
-            $match = $runs | Where-Object { $_.event -eq 'workflow_dispatch' -and $_.headSha -eq $env:GITHUB_SHA -and $_.databaseId -ne $before } | Select-Object -First 1
-            if ($match) { $runId = $match.databaseId }
+          if ($dispatchOut -match 'runs/(\d+)') { $runId = $Matches[1] }
+          if (-not $runId) {
+            # Respaldo: el criterio por headSha del lab de coexistencia.
+            for ($i = 0; $i -lt 10 -and -not $runId; $i++) {
+              Start-Sleep -Seconds 30
+              $runs = (gh run list --workflow taremoto-build.yml --limit 10 --json databaseId,headSha,event | ConvertFrom-Json)
+              $match = $runs | Where-Object { $_.event -eq 'workflow_dispatch' -and $_.headSha -eq $env:GITHUB_SHA -and $_.databaseId -ne $before } | Select-Object -First 1
+              if ($match) { $runId = $match.databaseId }
+            }
           }
           if (-not $runId) { throw "No aparecio el run de build de banco (dispatch con headSha $env:GITHUB_SHA)" }
           Write-Host "Esperando al run de build $runId (polling cada 60 s, tope 120 min)..."
@@ -204,5 +216,6 @@ jobs:
           path: |
             directorio-results.json
             proxy.log
+            proxy-run1.log
             proxy-stdout.log
             proxy-stderr.log
