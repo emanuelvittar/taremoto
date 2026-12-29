@@ -745,6 +745,16 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
     }
     //_async_logger_holder.map(|x| x.flush());
+    // TARemoto (fork): en el build sciter un uni-link de un solo argumento
+    // se traduce a su forma --connect/... antes de caer a la UI; el
+    // cliente Flutter hace la misma traduccion en Dart y aca nadie la
+    // hacia, asi que el link caia en el "Wrong command" de ui::start.
+    #[cfg(not(feature = "flutter"))]
+    if args.len() == 1 {
+        if let Some(translated) = crate::common::url_link_to_cmd_args(&args[0]) {
+            args = translated;
+        }
+    }
     #[cfg(feature = "flutter")]
     return Some(CoreMainAction::StartUi(flutter_args));
     #[cfg(not(feature = "flutter"))]
