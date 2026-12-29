@@ -129,23 +129,46 @@ if (-not $abSembrada) {
 Set-Criterio 'DIR-0' 'PASS' 'Banco completo: hbbs + apimain lejianwen v2.7 + proxy + libreta sembrada (peer LAB-DIRECTORIO)'
 
 # ---------- Cliente: primera corrida (crea su config) ----------
+# Iteracion 2: la primera version mataba la GUI con -Force a los 12 s y el
+# LocalConfig nunca se escribia (se persiste al cerrar la ventana o al
+# fijar una opcion; en una corrida virgen sin interaccion no hay otro
+# disparador), asi que el token no se podia sembrar. Ahora la ventana se
+# cierra de forma ordenada (CloseMainWindow -> handler.closing guarda el
+# LocalConfig) y, si aun asi el archivo no aparece, se lo crea en el
+# directorio de config REAL del cliente (el que contiene TARemoto2.toml,
+# que el componente servidor si escribe al registrarse).
 $exeClon = Join-Path $PaqueteClon 'TARemoto.exe'
 $p1 = Start-Process $exeClon -WorkingDirectory $PaqueteClon -PassThru
 Start-Sleep -Seconds 12
 $vivo1 = [bool](Get-Process TARemoto -ErrorAction SilentlyContinue)
-Stop-Process -Name TARemoto -Force -ErrorAction SilentlyContinue
+$hwnd1 = 0
+try { $hwnd1 = (Get-Process -Id $p1.Id -ErrorAction Stop).MainWindowHandle } catch {}
+[void]$p1.CloseMainWindow()
+if (-not $p1.WaitForExit(10000)) {
+    Stop-Process -Name TARemoto -Force -ErrorAction SilentlyContinue
+}
 Start-Sleep -Seconds 2
-$localToml = Get-ChildItem (Join-Path $env:APPDATA 'TARemoto') -Recurse -Filter 'TARemoto_local.toml' -ErrorAction SilentlyContinue | Select-Object -First 1
-Write-Host "Primera corrida: proceso vivo a los 12 s = $vivo1; TARemoto_local.toml: $($localToml.FullName)"
+$raices = @((Join-Path $env:APPDATA 'TARemoto'), (Join-Path $env:LOCALAPPDATA 'TARemoto'), $PaqueteClon)
+$tomls = @()
+foreach ($r in $raices) {
+    if (Test-Path $r) { $tomls += Get-ChildItem $r -Recurse -Filter 'TARemoto*.toml' -ErrorAction SilentlyContinue }
+}
+$localToml = $tomls | Where-Object { $_.Name -eq 'TARemoto_local.toml' } | Select-Object -First 1
+Write-Host "Primera corrida: vivo a los 12 s = $vivo1; ventana principal (handle) = $hwnd1; tomls del cliente: $(($tomls | ForEach-Object { $_.FullName }) -join ', ')"
 
 # ---------- Cliente: sembrar access_token en su LocalConfig ----------
 if (-not $localToml) {
-    # La GUI no llego a crear su config: no hay forma de sembrar el token.
-    $sinGui = 'La GUI no creo TARemoto_local.toml en la primera corrida (proceso vivo: ' + $vivo1 + '); sin escritorio interactivo el flujo del Directorio no se puede ejercitar en este runner (misma clase de limite que E1-7)'
-    foreach ($id in @('DIR-1', 'DIR-2', 'DIR-3', 'DIR-4')) { Set-Criterio $id 'PARTIAL' $sinGui }
-    $salidaObj = [ordered]@{ fecha = (Get-Date).ToString('o'); criterios = $resultados; evidencias = $evidencias }
-    $salidaObj | ConvertTo-Json -Depth 4 | Set-Content -Path $Salida -Encoding UTF8
-    exit 0
+    $cfg2 = $tomls | Where-Object { $_.Name -eq 'TARemoto2.toml' } | Select-Object -First 1
+    if ($cfg2) {
+        $configDir = $cfg2.Directory.FullName
+    } else {
+        $configDir = Join-Path $env:APPDATA 'TARemoto\config'
+        New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+    }
+    $rutaLocal = Join-Path $configDir 'TARemoto_local.toml'
+    New-Item -ItemType File -Force -Path $rutaLocal | Out-Null
+    $localToml = Get-Item $rutaLocal
+    Write-Host "TARemoto_local.toml no existia; creado en $rutaLocal (todos los campos de LocalConfig tienen default en serde: un archivo con solo [options] parsea)"
 }
 $pySeed = @"
 import re, sys
@@ -167,11 +190,25 @@ print('token sembrado en', path)
 $pySeed | python - $localToml.FullName $token
 
 # ---------- Cliente: segunda corrida (el flujo del Directorio) ----------
+# El log del proxy se rota: el analisis cubre SOLO el trafico de esta
+# corrida (la primera ya deja sysinfo/heartbeat del componente servidor).
+if (Test-Path $proxyLog) {
+    Copy-Item $proxyLog (Join-Path $PWD 'proxy-run1.log') -Force
+    Remove-Item $proxyLog -Force
+}
 $p2 = Start-Process $exeClon -WorkingDirectory $PaqueteClon -PassThru
-Start-Sleep -Seconds 35
+$deadline2 = (Get-Date).AddSeconds(60)
+$llegoAb = $false
+while ((Get-Date) -lt $deadline2) {
+    Start-Sleep -Seconds 3
+    if ((Test-Path $proxyLog) -and ((Get-Content $proxyLog -Raw) -match 'GET /api/ab')) { $llegoAb = $true; break }
+}
+Start-Sleep -Seconds 5
 $vivo2 = [bool](Get-Process TARemoto -ErrorAction SilentlyContinue)
+$hwnd2 = 0
+try { $hwnd2 = (Get-Process -Id $p2.Id -ErrorAction Stop).MainWindowHandle } catch {}
 Stop-Process -Name TARemoto -Force -ErrorAction SilentlyContinue
-Write-Host "Segunda corrida: proceso vivo a los 35 s = $vivo2"
+Write-Host "Segunda corrida: GET /api/ab observado = $llegoAb; proceso vivo = $vivo2; ventana principal (handle) = $hwnd2"
 
 # ---------- Analisis de la secuencia del proxy ----------
 $lineas = @()
@@ -189,7 +226,7 @@ for ($i = 0; $i -lt $lineas.Count; $i++) {
 $sinTrafico = ($iCurrent -lt 0 -and $iAbGet -lt 0 -and $iAbLegacy -lt 0)
 
 if ($sinTrafico) {
-    $ev = "La GUI no genero trafico API en el runner (proceso vivo en corrida 2: $vivo2; config: $($localToml.FullName)). Sin escritorio interactivo no se puede ejercitar el flujo: limite del entorno de CI, misma clase que E1-7. Secuencia cruda: [$evSecuencia]"
+    $ev = "La GUI no genero trafico del Directorio en el runner (proceso vivo corrida 2: $vivo2; ventana principal corrida 1 handle=$hwnd1, corrida 2 handle=$hwnd2; LocalConfig: $($localToml.FullName)). Si la ventana no se creo (handle 0), el flujo no se puede ejercitar en esta sesion: limite del entorno de CI, misma clase que E1-7. Secuencia cruda: [$evSecuencia]"
     foreach ($id in @('DIR-1', 'DIR-2', 'DIR-3', 'DIR-4')) { Set-Criterio $id 'PARTIAL' $ev }
 } else {
     if ($iCurrent -ge 0 -and $iAbGet -gt $iCurrent) {
@@ -218,7 +255,16 @@ if ($sinTrafico) {
 }
 
 # ---------- Salida ----------
-$salidaObj = [ordered]@{ fecha = (Get-Date).ToString('o'); criterios = $resultados; evidencias = $evidencias }
+$hechos = [ordered]@{
+    gui_viva_corrida1 = $vivo1
+    gui_ventana_corrida1 = $hwnd1
+    gui_viva_corrida2 = $vivo2
+    gui_ventana_corrida2 = $hwnd2
+    local_toml = $localToml.FullName
+    tomls_encontrados = ($tomls | ForEach-Object { $_.FullName })
+    get_ab_observado = $llegoAb
+}
+$salidaObj = [ordered]@{ fecha = (Get-Date).ToString('o'); criterios = $resultados; evidencias = $evidencias; hechos = $hechos }
 $salidaObj | ConvertTo-Json -Depth 4 | Set-Content -Path $Salida -Encoding UTF8
 foreach ($p in @($procHbbs, $procHbbr, $procApi, $procProxy)) {
     if ($p) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
