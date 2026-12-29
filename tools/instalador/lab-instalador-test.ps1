@@ -169,9 +169,18 @@ function Run-Instalador($escenario) {
 }
 
 function Get-ClonToml {
-    $p = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Roaming\TARemoto\TARemoto.toml'
-    if (Test-Path $p) { return (Get-Content $p -Raw) }
-    return ''
+    # La 1.5.5 guarda la config del servicio en el perfil LocalService,
+    # en la raiz de TARemoto\ o en su subcarpeta config\ (la misma
+    # dualidad que corrigio el bug T1), repartida entre TARemoto.toml
+    # (rendezvous_server) y TARemoto2.toml ([options]). Se concatenan
+    # todas las variantes que existan.
+    $base = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Roaming\TARemoto'
+    $txt = ''
+    foreach ($p in @((Join-Path $base 'TARemoto.toml'), (Join-Path $base 'TARemoto2.toml'),
+                    (Join-Path $base 'config\TARemoto.toml'), (Join-Path $base 'config\TARemoto2.toml'))) {
+        if (Test-Path $p) { $txt += (Get-Content $p -Raw) + "`n" }
+    }
+    return $txt
 }
 
 # ---------- Setup: hbbs/hbbr de banco ----------
