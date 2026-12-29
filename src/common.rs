@@ -2769,6 +2769,121 @@ pub fn is_empty_uni_link(arg: &str) -> bool {
     arg[prefix.len()..].chars().all(|c| c == '/')
 }
 
+fn percent_decode(s: &str, plus_as_space: bool) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |c: u8| -> Option<u8> {
+                match c {
+                    b'0'..=b'9' => Some(c - b'0'),
+                    b'a'..=b'f' => Some(c - b'a' + 10),
+                    b'A'..=b'F' => Some(c - b'A' + 10),
+                    _ => None,
+                }
+            };
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        if plus_as_space && bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+// TARemoto (fork): traduccion de uni-links a argumentos de linea de
+// comandos para el build sciter, equivalente a la urlLinkToCmdArgs que el
+// cliente Flutter aplica en Dart (flutter/lib/common.dart). Sin esta
+// traduccion, un taremoto://connection/new/<id> llega crudo a ui::start y
+// cae en su rama "Wrong command", sin abrir ninguna ventana. Devuelve
+// None si el argumento no es un uni-link del esquema propio o si la forma
+// no tiene equivalente en la UI sciter: config/password son solo moviles
+// en upstream y terminal no existe en esta UI. request-approval y
+// switch_uuid tampoco se traducen: la sesion sciter no los consume.
+pub fn url_link_to_cmd_args(arg: &str) -> Option<Vec<String>> {
+    let prefix = crate::get_uri_prefix();
+    let rest = arg.strip_prefix(&prefix)?;
+    let rest = rest.split('#').next().unwrap_or("");
+    let (main, query) = match rest.split_once('?') {
+        Some((m, q)) => (m, q),
+        None => (rest, ""),
+    };
+    let (authority_raw, path_raw) = match main.find('/') {
+        Some(i) => (&main[..i], &main[i..]),
+        None => (main, ""),
+    };
+    let authority = percent_decode(authority_raw, false).to_lowercase();
+    let path = percent_decode(path_raw, false);
+    if authority.is_empty() && path.chars().all(|c| c == '/') {
+        return Some(Vec::new());
+    }
+    let mut params: std::collections::HashMap<String, String> = Default::default();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        params.insert(
+            percent_decode(k, true).to_lowercase(),
+            percent_decode(v, true),
+        );
+    }
+    if params.get("request-approval").map(|v| v == "true") == Some(true) {
+        params.remove("password");
+    }
+    let mut command: Option<String> = None;
+    let mut id: Option<String> = None;
+    if authority == "connection" && path.starts_with("/new/") {
+        command = Some("--connect".to_owned());
+        id = Some(path["/new/".len()..].to_owned());
+    } else if authority == "config" || authority == "password" {
+        return None;
+    } else if matches!(
+        authority.as_str(),
+        "connect" | "play" | "file-transfer" | "view-camera" | "port-forward" | "rdp"
+    ) {
+        command = Some(format!("--{authority}"));
+        if path.len() > 1 {
+            id = Some(path[1..].to_owned());
+        }
+    } else if authority == "terminal" || authority == "terminal-admin" {
+        return None;
+    } else if authority.len() > 2 && (path.len() <= 1 || path == "/r" || path.starts_with("/r@")) {
+        command = Some("--connect".to_owned());
+        let mut full = authority.clone();
+        if path.len() > 1 {
+            full.push_str(&path);
+        }
+        id = Some(full);
+    }
+    let command = command?;
+    let mut id = id?;
+    if let Some(key) = params.get("key") {
+        id = format!("{id}?key={key}");
+    }
+    // La UI sciter lee la contrasena posicional tras el id y --relay del
+    // resto de los argumentos (ui::start y SciterSession::new), no como
+    // pares --password/--relay de la forma Dart.
+    let mut args = vec![command, id];
+    let password = params.get("password");
+    let relay = params.contains_key("relay");
+    if password.is_some() || relay {
+        args.push(password.cloned().unwrap_or_default());
+    }
+    if relay {
+        args.push("--relay".to_owned());
+    }
+    Some(args)
+}
+
 pub fn get_hwid() -> Bytes {
     use hbb_common::sha2::{Digest, Sha256};
 
@@ -3184,6 +3299,75 @@ mod tests {
         self,
         time::{interval, interval_at, sleep, Duration, Instant, Interval},
     };
+
+    fn uni_link(tail: &str) -> String {
+        format!("{}{}", crate::get_uri_prefix(), tail)
+    }
+
+    fn owned(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn url_link_connection_new() {
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link("connection/new/123456789")),
+            Some(owned(&["--connect", "123456789"]))
+        );
+    }
+
+    #[test]
+    fn url_link_connection_new_params() {
+        // La contrasena va posicional tras el id (forma que lee la UI
+        // sciter) y --relay al final; key se anexa al id, como en Dart.
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link(
+                "connection/new/123456789?password=s3cret&relay=1&key=abc"
+            )),
+            Some(owned(&["--connect", "123456789?key=abc", "s3cret", "--relay"]))
+        );
+        // Sin contrasena, el slot posicional va vacio para que --relay no
+        // caiga en el lugar de la contrasena.
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link("connection/new/123456789?relay=1")),
+            Some(owned(&["--connect", "123456789", "", "--relay"]))
+        );
+        // request-approval descarta la contrasena, igual que en Dart.
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link(
+                "connection/new/123456789?password=s3cret&request-approval=true"
+            )),
+            Some(owned(&["--connect", "123456789"]))
+        );
+    }
+
+    #[test]
+    fn url_link_other_forms() {
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link("file-transfer/123456789")),
+            Some(owned(&["--file-transfer", "123456789"]))
+        );
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link("123456789")),
+            Some(owned(&["--connect", "123456789"]))
+        );
+        assert_eq!(
+            url_link_to_cmd_args(&uni_link("123456789/r@server.example")),
+            Some(owned(&["--connect", "123456789/r@server.example"]))
+        );
+        assert_eq!(url_link_to_cmd_args(&uni_link("")), Some(vec![]));
+    }
+
+    #[test]
+    fn url_link_rejected_forms() {
+        // config/password son solo moviles; terminal no existe en sciter.
+        assert_eq!(url_link_to_cmd_args(&uni_link("config/xyz")), None);
+        assert_eq!(url_link_to_cmd_args(&uni_link("password/xyz")), None);
+        assert_eq!(url_link_to_cmd_args(&uni_link("terminal/123456789")), None);
+        // Lo que no es un uni-link del esquema propio no se toca.
+        assert_eq!(url_link_to_cmd_args("--connect"), None);
+        assert_eq!(url_link_to_cmd_args("https://example.com"), None);
+    }
 
     #[test]
     fn relay_uuid_rejects_control_bytes_but_not_other_id_formats() {
