@@ -139,7 +139,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup .NET 8 (solo para compilar el instalador net462)
-        uses: actions/setup-dotnet@67a3573c9a986a3f9f594539f0c511d8ed3bbf25 # v4.3.1
+        # Por etiqueta y no por SHA: el primer intento pineo un SHA
+        # inexistente y el job moria en "Set up job" sin correr un
+        # solo paso (runs 52405622142 y 52411802025).
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
