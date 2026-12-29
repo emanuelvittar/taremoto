@@ -661,8 +661,33 @@ function getAb() {
         abLoading = false;
         app.update();
     }, function(err, status) {
-        handleAbError(err);
+        getAbLegacy();
     }, getHttpHeaders());
+}
+
+// TARemoto: some self-hosted APIs (e.g. lejianwen/rustdesk-api) never
+// implemented POST /api/ab/get; they serve the same envelope from the
+// legacy GET /api/ab. This fallback only runs when the standard request
+// failed, so servers that do implement /api/ab/get (or the official Pro)
+// keep the original behavior. The GET path takes its headers as JSON,
+// unlike getHttpHeaders()' raw header line.
+function getAbLegacy() {
+    var headers = JSON.stringify({ Authorization: "Bearer " + handler.get_local_option("access_token") });
+    httpRequestGet(handler.get_api_server() + "/api/ab", function(data) {
+        if (data) {
+            if (data.error) {
+                handleAbError(data.error);
+                return;
+            }
+            ab = JSON.parse(data.data);
+            if (!ab.tags) ab.tags = [];
+            if (!ab.peers) ab.peers = [];
+        }
+        abLoading = false;
+        app.update();
+    }, function(err, status) {
+        handleAbError(err);
+    }, headers);
 }
 
 function updateAb() {
