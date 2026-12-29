@@ -432,6 +432,34 @@ function httpRequest(url, type, params, _onSuccess, _onError, headers="") {
     check_status();
 }
 
+// GET counterpart of httpRequest, on the async http_request machinery
+// (handler.get_request/get_http_status, the same the Flutter UI uses).
+// Differences with the post_request path: headers go as a JSON string
+// ({"Authorization": "Bearer ..."}) and the raw result is the
+// http_request_sync envelope {"status_code":..,"headers":{..},"body":".."},
+// so _onSuccess receives the parsed body and _onError the body and the
+// HTTP status code.
+function httpRequestGet(url, _onSuccess, _onError, headers="") {
+    handler.get_request(url, headers);
+    function check_status() {
+        var status = handler.get_http_status(url);
+        if (status == "" || status == " ") self.timer(0.1s, check_status);
+        else {
+            try {
+                var resp = JSON.parse(status);
+                if (resp.status_code == 200) {
+                    _onSuccess(JSON.parse(resp.body || "{}"));
+                } else {
+                    _onError(resp.body || status, resp.status_code);
+                }
+            } catch (e) {
+                _onError(status, 0);
+            }
+        }
+    }
+    check_status();
+}
+
 function isReasonableSize(r) {
     var x = r[0];
     var y = r[1];
