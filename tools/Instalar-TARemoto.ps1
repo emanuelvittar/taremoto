@@ -152,6 +152,21 @@ function Remove-VanillaRustDesk {
     } catch {
         Write-Host "[INSTALADOR] Desinstalador registrado omitido: $($_.Exception.Message)"
     }
+    # Cierre de procesos del vainilla (fix T6, hallado en el lab del
+    # instalador EXE, escenario S2): si queda un rustdesk.exe vivo
+    # desde este directorio (el tray de la sesion interactiva o un
+    # --server residual tras borrar el servicio), el .exe queda
+    # bloqueado y el Remove-Item deja la carpeta atras: el servicio
+    # se iba pero "RustDesk nuestro eliminado" quedaba a medias. Se
+    # cierran SOLO los procesos cuyo ejecutable es el de este dir
+    # (un RustDesk portable o de otra ruta no se toca; y esta funcion
+    # solo corre en la ruta de reemplazo, nunca en la de paralelo).
+    try {
+        Get-CimInstance Win32_Process -Filter "Name='rustdesk.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($instDir, [System.StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+    } catch {}
     if (Test-Path $instDir) { Remove-Item $instDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
