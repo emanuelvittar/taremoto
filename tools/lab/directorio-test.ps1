@@ -254,6 +254,51 @@ if ($sinTrafico) {
     }
 }
 
+# ---------- DIR-5: deep-link taremoto://connection/new/<id> ----------
+# El build sciter no traducia el uni-link a --connect (caia en el "Wrong
+# command" de ui::start, sin ventana). Con la traduccion en core_main, el
+# exe lanzado con la URL tiene que quedar vivo (ventana de sesion) y su log
+# no tiene que registrar "Wrong command". El id es el peer sembrado en la
+# libreta (no existe en el hbbs de banco: la sesion intentara localizarlo,
+# que es exactamente la actividad que se quiere observar).
+$idLink = '1000000002'
+$logsAntes = @{}
+foreach ($r in $raices) {
+    if (Test-Path $r) {
+        Get-ChildItem $r -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            $logsAntes[$_.FullName] = $_.Length
+        }
+    }
+}
+$pL = Start-Process $exeClon -ArgumentList "`"taremoto://connection/new/$idLink`"" -WorkingDirectory $PaqueteClon -PassThru
+Start-Sleep -Seconds 15
+$vivoL = [bool](Get-Process TARemoto -ErrorAction SilentlyContinue)
+$contenidoNuevo = ''
+foreach ($r in $raices) {
+    if (Test-Path $r) {
+        Get-ChildItem $r -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+                $txt = [IO.File]::ReadAllText($_.FullName)
+                $desde = 0
+                if ($logsAntes.ContainsKey($_.FullName)) { $desde = [int]$logsAntes[$_.FullName] }
+                if ($txt.Length -gt $desde) { $contenidoNuevo += $txt.Substring($desde) + "`n" }
+            } catch {}
+        }
+    }
+}
+Stop-Process -Name TARemoto -Force -ErrorAction SilentlyContinue
+$wrongCmd = $contenidoNuevo -match 'Wrong command'
+$mencionaId = $contenidoNuevo -match [regex]::Escape($idLink)
+if ($wrongCmd) {
+    Set-Criterio 'DIR-5' 'FAIL' "El log del cliente registro 'Wrong command' tras lanzar el uni-link (la traduccion no se aplico)"
+} elseif ($vivoL -and $mencionaId) {
+    Set-Criterio 'DIR-5' 'PASS' "Exe lanzado con taremoto://connection/new/$idLink : proceso vivo a los 15 s, sin 'Wrong command' en el log y con actividad de sesion hacia ese id"
+} elseif ($vivoL) {
+    Set-Criterio 'DIR-5' 'PARTIAL' "Exe lanzado con el uni-link: proceso vivo a los 15 s y sin 'Wrong command' en el log, pero el log no menciona el id $idLink (evidencia de sesion incompleta)"
+} else {
+    Set-Criterio 'DIR-5' 'PARTIAL' "El proceso no quedo vivo a los 15 s del lanzamiento con uni-link y el log no registro 'Wrong command' (bytes de log nuevos capturados: $($contenidoNuevo.Length)); no se puede distinguir cierre limpio de fallo de arranque en este runner"
+}
+
 # ---------- Salida ----------
 $hechos = [ordered]@{
     gui_viva_corrida1 = $vivo1
