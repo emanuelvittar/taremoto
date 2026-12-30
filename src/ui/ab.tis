@@ -15,6 +15,13 @@ var abOnlines = [];
 // UI uses (kUntagged in ab_model.dart); it is a display/filter entry
 // only and is never stored in ab.tags nor sent by updateAb().
 var untaggedTag = "Untagged";
+// TARemoto: "Online only" filter of the address book (D5). Pure view
+// state of this window: it is not persisted anywhere (not in the
+// address-book payload, not in local options), so every start shows
+// the full book. When on, AddressBook.getPeers() keeps only the peers
+// whose id is in abOnlines (the live state from D3), and the ID/name
+// search of SessionList runs over that subset.
+var abOnlineOnly = false;
 
 class AddressBook: Reactor.Component
 {
@@ -51,6 +58,9 @@ class AddressBook: Reactor.Component
             </popup>
             <div .left-pane>
                 <div style="padding: 0; padding-bottom: 1em" #tags-label>{translate('Tags')}{svg_menu}{svg_ab_refresh}</div>
+                <div #online-filter>
+                    <span #online-only class={abOnlineOnly ? "active" : "inactive"}><span class="online-dot online"></span>{translate("Online only")}</span>
+                </div>
                 <div #tags>
                     <span tag={untaggedTag} class={me.selectedTags.indexOf(untaggedTag) >= 0 ? "active" : "inactive"}>{translate(untaggedTag)}</span>
                     {ab.tags.map(function(t) {
@@ -89,6 +99,11 @@ class AddressBook: Reactor.Component
 
     event click $(svg#ab-refresh) (_, __) {
         getAb();
+    }
+
+    event click $(#online-only) (_, __) {
+        abOnlineOnly = !abOnlineOnly;
+        this.update();
     }
     
     event click $(#add-id) (_, __) {
@@ -188,7 +203,7 @@ class AddressBook: Reactor.Component
             handler.set_local_option("selected-tags", valid.join(","));
             stdout.println("updated selected tags");
         }
-        if (tags.length == 0 && !wantUntagged) return ab.peers;
+        if (tags.length == 0 && !wantUntagged) return filterAbOnline(ab.peers);
         var peers = [];
         for (var p in ab.peers) {
             var ptags = p.tags || [];
@@ -203,7 +218,7 @@ class AddressBook: Reactor.Component
                 }
             }
         }
-        return peers;
+        return filterAbOnline(peers);
     }
 }
 
@@ -728,6 +743,19 @@ function updateAb() {
 function refreshAbOnlines() {
     var v = handler.get_ab_onlines();
     abOnlines = v ? v.split(",") : [];
+}
+
+// TARemoto: subset of `peers` that is currently online, for the
+// "Online only" filter (D5). With the filter off it returns the list
+// untouched; with it on it builds a new list and never mutates the
+// address book.
+function filterAbOnline(peers) {
+    if (!abOnlineOnly) return peers;
+    var out = [];
+    for (var p in peers) {
+        if (abOnlines.indexOf(p.id) >= 0) out.push(p);
+    }
+    return out;
 }
 
 function requestAbOnlines() {

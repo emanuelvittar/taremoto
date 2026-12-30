@@ -355,6 +355,27 @@ svg#ab-refresh:hover {
     background: #2fb457;
 }
 
+#online-filter {
+    padding: 0 0.5em 0.5em 0.5em;
+}
+
+#online-only {
+    background: color(gray-bg);
+    display: inline-block;
+    border-radius: 6px;
+    padding: 3px 0.5em;
+}
+
+#online-only.active {
+    background: color(button);
+    border-color: color(button);
+    color: white;
+}
+
+#online-only:hover {
+    border-color: color(hover-border);
+}
+
 svg#edit:hover {
     color: color(text);
 }
