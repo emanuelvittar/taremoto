@@ -652,6 +652,14 @@ impl UI {
         get_async_http_status(url).unwrap_or_default()
     }
 
+    fn query_ab_onlines(&self, ids: String) {
+        query_ab_onlines(ids)
+    }
+
+    fn get_ab_onlines(&self) -> String {
+        get_ab_onlines()
+    }
+
     fn t(&self, name: String) -> String {
         crate::client::translate(name)
     }
@@ -825,6 +833,8 @@ impl sciter::EventHandler for UI {
         fn post_request(String, String, String);
         fn get_request(String, String);
         fn get_http_status(String);
+        fn query_ab_onlines(String);
+        fn get_ab_onlines();
         fn is_ok_change_id();
         fn create_shortcut(String);
         fn discover();

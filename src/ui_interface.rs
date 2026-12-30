@@ -615,6 +615,18 @@ pub fn set_share_rdp(_enable: bool) {
 
 #[inline]
 pub fn is_installed_lower_version() -> bool {
+    // TARemoto: the custom client is installed and updated only through
+    // TechAlliance's own circuit (Agent/ERP). The registry BuildDate this
+    // check compares against is written solely by the full GUI installer
+    // (`--install`), which our installation never runs (files are copied
+    // and only `--install-service` is invoked), so for the custom client
+    // the comparison is permanently "lower" and the sciter main window
+    // would forever offer a self-reinstall ("Click to upgrade") outside
+    // the managed circuit. The check only makes sense for the upstream
+    // self-distributed client, so it is disabled for custom clients.
+    if crate::common::is_custom_client() {
+        return false;
+    }
     #[cfg(not(windows))]
     return false;
     #[cfg(windows)]
@@ -622,6 +634,54 @@ pub fn is_installed_lower_version() -> bool {
         let b = crate::platform::windows::get_reg("BuildDate");
         return crate::BUILD_DATE.cmp(&b).is_gt();
     }
+}
+
+lazy_static::lazy_static! {
+    // TARemoto: last known online ids of the address-book peers, filled by
+    // query_ab_onlines() and read by the sciter UI (get_ab_onlines()). The
+    // Flutter UI gets the same data through the "callback_query_onlines"
+    // event; the sciter UI has no event channel, so it polls this cache.
+    static ref AB_ONLINES: Arc<Mutex<std::collections::HashSet<String>>> =
+        Arc::new(Mutex::new(std::collections::HashSet::new()));
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::main(flavor = "current_thread")]
+async fn query_ab_onlines_async(ids: Vec<String>) {
+    crate::client::peer_online::query_online_states(ids, |onlines, _offlines| {
+        *AB_ONLINES.lock().unwrap() = onlines.into_iter().collect();
+    })
+    .await;
+}
+
+/// Ask the rendezvous server (hbbs) which of the given address-book peer
+/// ids are online, using the same OnlineRequest protocol the Flutter UI
+/// uses (crate::client::peer_online). Fire-and-forget: the result lands
+/// in AB_ONLINES and the UI picks it up via get_ab_onlines().
+pub fn query_ab_onlines(ids: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ids: Vec<String> = ids
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !ids.is_empty() {
+            std::thread::spawn(move || query_ab_onlines_async(ids));
+        }
+    }
+}
+
+/// Comma-separated ids currently known to be online (subset of the ids
+/// passed to the last query_ab_onlines() calls).
+pub fn get_ab_onlines() -> String {
+    AB_ONLINES
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[inline]

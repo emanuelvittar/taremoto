@@ -4,6 +4,17 @@ var abLoading;
 var abError;
 var current_menu_peer_id = '';
 var current_menu_tag = '';
+// TARemoto: ids of address-book peers currently known to be online, as
+// reported by the rendezvous server through handler.get_ab_onlines().
+// The address-book payload itself carries no live state (the "online"
+// field some APIs include in the blob is a stored column, never updated
+// by the server), so, like the Flutter UI, the state comes from the
+// hbbs OnlineRequest protocol (see requestAbOnlines() below).
+var abOnlines = [];
+// TARemoto: pseudo-tag for peers without tags. Same sentinel the Flutter
+// UI uses (kUntagged in ab_model.dart); it is a display/filter entry
+// only and is never stored in ab.tags nor sent by updateAb().
+var untaggedTag = "Untagged";
 
 class AddressBook: Reactor.Component
 {
@@ -39,8 +50,9 @@ class AddressBook: Reactor.Component
                 </menu>
             </popup>
             <div .left-pane>
-                <div style="padding: 0; padding-bottom: 1em" #tags-label>{translate('Tags')}{svg_menu}</div>
+                <div style="padding: 0; padding-bottom: 1em" #tags-label>{translate('Tags')}{svg_menu}{svg_ab_refresh}</div>
                 <div #tags>
+                    <span tag={untaggedTag} class={me.selectedTags.indexOf(untaggedTag) >= 0 ? "active" : "inactive"}>{translate(untaggedTag)}</span>
                     {ab.tags.map(function(t) {
                         return <span class={me.selectedTags.indexOf(t) >= 0 ? "active" : "inactive"}>{t}</span>;
                     })}
@@ -56,6 +68,7 @@ class AddressBook: Reactor.Component
 
     event mouseup $(#tags span) (evt, me) { 
         if(evt.propButton) {
+            if (me.attributes["tag"]) return true; // pseudo-tag: no context menu
             current_menu_tag = me.text;
             me.popup($(#tag-context));
             return true;
@@ -72,6 +85,10 @@ class AddressBook: Reactor.Component
 
     event click $(#tags-label svg#menu) (_, me) {
         me.popup($(#ab-context));
+    }
+
+    event click $(svg#ab-refresh) (_, __) {
+        getAb();
     }
     
     event click $(#add-id) (_, __) {
@@ -147,11 +164,12 @@ class AddressBook: Reactor.Component
     }
 
     event click $(#tags span) (_, me) {
+        var t = me.attributes["tag"] || me.text;
         me.attributes.toggleClass('active');
         if (me.attributes.hasClass('active')) {
-            this.selectedTags.push(me.text);
+            this.selectedTags.push(t);
         } else {
-            this.selectedTags.splice(this.selectedTags.indexOf(me.text), 1);
+            this.selectedTags.splice(this.selectedTags.indexOf(t), 1);
         }
         handler.set_local_option("selected-tags", this.selectedTags.join(','));
         this.update();
@@ -159,27 +177,31 @@ class AddressBook: Reactor.Component
 
     function getPeers() {
         var tags = [];
+        var wantUntagged = false;
         for (var t in this.selectedTags) {
-            if (ab.tags.indexOf(t) >= 0) tags.push(t);
+            if (t == untaggedTag) wantUntagged = true;
+            else if (ab.tags.indexOf(t) >= 0) tags.push(t);
         }
-        if (tags.length != this.selectedTags.length) {
-            this.selectedTags = tags;
-            handler.set_local_option("selected-tags", tags.join(","));
+        var valid = wantUntagged ? tags.concat([untaggedTag]) : tags;
+        if (valid.length != this.selectedTags.length) {
+            this.selectedTags = valid;
+            handler.set_local_option("selected-tags", valid.join(","));
             stdout.println("updated selected tags");
         }
-        if (tags.length == 0) return ab.peers;
+        if (tags.length == 0 && !wantUntagged) return ab.peers;
         var peers = [];
-        if (tags.length > 0) {
-            for (var p in ab.peers) {
-                for (var t in (p.tags || [])) {
-                    if (tags.indexOf(t) >= 0) {
-                        peers.push(p);
-                        break;
-                    }
+        for (var p in ab.peers) {
+            var ptags = p.tags || [];
+            if (wantUntagged && ptags.length == 0) {
+                peers.push(p);
+                continue;
+            }
+            for (var t in ptags) {
+                if (tags.indexOf(t) >= 0) {
+                    peers.push(p);
+                    break;
                 }
             }
-        } else {
-            peers = ab.peers;
         }
         return peers;
     }
@@ -211,6 +233,7 @@ class SelectTags: Reactor.Component {
     }
 }
 
+var svg_ab_refresh = <svg #ab-refresh viewBox="0 0 551.13 551.13"><path d="m482.24 310.01c0 113.97-92.707 206.67-206.67 206.67s-206.67-92.708-206.67-206.67c0-102.21 74.639-187.09 172.23-203.56v65.78l86.114-86.114-86.114-86.115v71.641c-116.65 16.802-206.67 117.14-206.67 238.37 0 132.96 108.16 241.12 241.12 241.12s241.12-108.16 241.12-241.12z"/></svg>;
 var svg_tile = <svg #session-tile viewBox="0 0 158.6 158.6"><path style="stroke-width:.309756" d="M5.4 157.7c-1-.3-2-1-3.2-2.1-2.8-2.8-2.6-1-2.5-32 0-26.7 0-27 .7-28.3a9.3 9.3 0 0 1 4-4.2c1.2-.6 2.3-.6 29-.7 27.5 0 27.6 0 29.1.6.8.4 2 1.2 2.7 2 2.4 2.5 2.3.7 2.2 31.6-.1 26.5-.1 27.6-.7 28.8a9.3 9.3 0 0 1-4.2 4c-1.4.6-1.6.6-28.5.7a235 235 0 0 1-28.6-.4zm91 0a8.5 8.5 0 0 1-5.7-5.4c-.2-.7-.3-8.3-.3-28.3V96.7l.7-1.6a8.9 8.9 0 0 1 4.6-4.3c1.2-.4 3.8-.5 28.9-.4 26.6.1 27.6.1 28.8.7 1.6.8 3.2 2.5 4 4.2.7 1.4.7 1.6.7 28.3.1 31 .3 29.2-2.5 32-2.8 2.7-1 2.6-31.4 2.6-21.4 0-26.8-.1-27.9-.5zM5.3 67a8.7 8.7 0 0 1-4-3C-.5 61.6-.5 62.3-.5 33.6-.4 3.2-.5 5 2.2 2.2 5-.6 3.2-.4 34.2-.3c26.7 0 27 0 28.3.7 1.7.8 3.4 2.4 4.2 4 .6 1.2.6 2.2.7 28.8 0 25.1 0 27.7-.4 29a9 9 0 0 1-4.3 4.5l-1.6.7H33.7c-20.2 0-27.7-.1-28.4-.4Zm89.8-.3a9 9 0 0 1-4.3-4.6c-.5-1.2-.5-3.8-.5-28.9.1-26.6.2-27.6.7-28.8a9.3 9.3 0 0 1 4.2-4c1.4-.7 1.6-.7 28.3-.7 31-.1 29.2-.3 32 2.5 2.8 2.8 2.6 1 2.5 32 0 26.7 0 26.9-.7 28.3a9.3 9.3 0 0 1-4 4.2c-1.2.5-2.2.6-29 .6l-27.7.1z" transform="translate(.4 .4)"/></svg>;
 var svg_list = <svg #session-list viewBox="0 0 246.8 185.8"><path style="stroke-width:.482473" d="M-69.2 102.7A16.5 16.5 0 0 1-67 70.4c7.3-1 15 4 17.3 11 1 3 1 8 0 10.8a16.7 16.7 0 0 1-19.5 10.5zm53-3.4a12.3 12.3 0 0 1-7-16.8c1.3-3 3.1-4.7 6-6 2.2-1 2.8-1 87.2-1 92.4 0 87-.2 90.6 2.6.9.7 2.2 2.4 3 3.7 1.2 2.2 1.4 3.1 1.4 6 0 4.8-2.3 8.6-6.8 11l-1.9 1-85.2.1c-71.9 0-85.5 0-87.3-.6zm-53.5-73c-4.7-1.5-8.6-5-10.6-9.1-1.8-4-1.8-9.8 0-13.7 1.6-3.3 4.4-6.2 7.8-8 2.2-1.2 3-1.3 7.1-1.3 4 0 5 .1 7.3 1.3a16.6 16.6 0 0 1 0 29.6c-2 1-3.4 1.4-6.5 1.5-2.2 0-4.5 0-5.1-.3zm52.3-4.8c-2.4-1.1-5.3-4-6.2-6.5-1-2.4-1-7.3.1-9.7.5-1.1 1.8-2.8 2.8-3.8 3.7-3.5-4-3.2 91-3.2h85.5l2.5 1.1a12 12 0 0 1 0 21.8l-2.5 1.2H70.2c-82.5 0-85.7 0-87.6-1zm-52.1-71.6a18 18 0 0 1-10-7.7 17 17 0 0 1-.7-15c2.3-5 5.8-7.9 11.4-9.3 9-2.3 18.3 4 19.8 13.4a16.4 16.4 0 0 1-15.2 19c-2.1.1-4.1 0-5.3-.4zm52.1-5.9c-1.3-.6-3-1.7-3.7-2.5-4.7-5-4.2-13.7 1-18 3.7-3.1-1.8-3 91.5-2.8l84.9.1 2 1a12 12 0 0 1 6.7 11c0 3-.2 3.9-1.4 6-.8 1.4-2.1 3-3 3.8-3.7 2.7 1.8 2.6-90.6 2.6h-85l-2.4-1.2z" transform="translate(81.7 82.6)"/></svg>;
 var search_icon = <svg viewBox="0 0 655.278 655.024"><g transform="translate(-24.497 -195.01)"><path d="m649.96 847.92c-2.9592-1.3629-27.183-24.243-63.36-59.846-32.213-31.702-70.814-69.663-85.78-84.357l-27.21-26.717-4.7897 3.5287c-66.337 48.872-145.32 66.878-224.31 51.138-72.966-14.539-136.58-58.184-178.47-122.44-15.945-24.462-30.723-61.471-36.413-91.191-8.9404-46.696-6.2422-90.39 8.3388-135.04 13.39-41.003 34.756-75.42 66.479-107.09 74.506-74.377 183.71-99.89 284.22-66.397 62.352 20.777 117.67 65.579 150.79 122.12 38.716 66.101 46.59 147.55 21.43 221.66-9.9038 29.171-29.788 63.725-49.916 86.743l-7.0583 8.0717 3.0992 2.919c1.7046 1.6054 40.675 39.928 86.602 85.161 89.007 87.664 87.558 86.034 85.619 96.293-1.2888 6.8209-5.2313 12.041-11.321 14.989-6.7901 3.287-11.55 3.4093-17.952 0.46117zm-316.64-154.63c32.373-5.0481 61.075-15.115 86.553-30.358 47.942-28.683 83.505-72.09 100.89-123.14 35.043-102.91-6.4362-214.07-100.89-270.37-52.514-31.302-117.76-40.564-178.06-25.277-81.183 20.579-145.19 82.918-166.86 162.52-5.5757 20.478-7.445 35.423-7.445 59.52s1.8693 39.042 7.445 59.52c21.409 78.63 85.366 141.52 164.81 162.05 29.22 7.5511 66.493 9.756 93.564 5.5347z" stroke-width="1.28"/></g></svg>;
@@ -357,7 +380,7 @@ class SessionList: Reactor.Component {
                 </div>
                 <div .name>
                     <div>
-                        <div #alias .ellipsis>{alias ? alias : formatId(id)}</div>
+                        <div #alias .ellipsis>{this.type == "ab" && <span class={"online-dot" + (abOnlines.indexOf(id) >= 0 ? " online" : "")}></span>}{alias ? alias : formatId(id)}</div>
                         <div .username .ellipsis>{username}@{hostname}</div>
                     </div>
                 </div>
@@ -372,7 +395,7 @@ class SessionList: Reactor.Component {
                 <div .username .ellipsis>{username}@{hostname}</div>
             </div>
             <div .text>
-                <div #alias .ellipsis>{alias ? alias : formatId(id)}</div>
+                <div #alias .ellipsis>{this.type == "ab" && <span class={"online-dot" + (abOnlines.indexOf(id) >= 0 ? " online" : "")}></span>}{alias ? alias : formatId(id)}</div>
                 {svg_menu}
             </div>
         </div>;
@@ -660,6 +683,7 @@ function getAb() {
         }
         abLoading = false;
         app.update();
+        requestAbOnlines();
     }, function(err, status) {
         getAbLegacy();
     }, getHttpHeaders());
@@ -685,6 +709,7 @@ function getAbLegacy() {
         }
         abLoading = false;
         app.update();
+        requestAbOnlines();
     }, function(err, status) {
         handleAbError(err);
     }, headers);
@@ -695,6 +720,40 @@ function updateAb() {
     }, function(err, status) {
     }, getHttpHeaders());
 }
+
+// TARemoto: live online state of the address-book peers. The rendezvous
+// server is asked through the native handler (OnlineRequest protocol,
+// the same one the Flutter UI uses); the answer lands in a native cache
+// and is polled from here, since the sciter UI has no event channel.
+function refreshAbOnlines() {
+    var v = handler.get_ab_onlines();
+    abOnlines = v ? v.split(",") : [];
+}
+
+function requestAbOnlines() {
+    if (!ab.peers.length) return;
+    var ids = [];
+    for (var p in ab.peers) ids.push(p.id);
+    handler.query_ab_onlines(ids.join(","));
+    self.timer(2500ms, function() {
+        var old = abOnlines.join(",");
+        refreshAbOnlines();
+        if (abOnlines.join(",") != old && getSessionsType() == "ab") {
+            var p = (app || {}).multipleSessions;
+            if (p) p.update();
+        }
+    });
+}
+
+function pollAbOnlines() {
+    self.timer(15s, function() {
+        if (getSessionsType() == "ab" && ab.peers.length && handler.get_local_option("access_token")) {
+            requestAbOnlines();
+        }
+        pollAbOnlines();
+    });
+}
+pollAbOnlines();
 
 function resetAb() {
     ab = { tags: [], peers: [] };

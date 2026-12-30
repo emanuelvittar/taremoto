@@ -329,6 +329,32 @@ svg#menu:hover {
     background: color(gray-bg);
 }
 
+svg#ab-refresh {
+    size: 1em;
+    background: none;
+    padding: 0.5em;
+    margin: 0.5em;
+    color: color(light-text);
+}
+
+svg#ab-refresh:hover {
+    color: color(text);
+    border-radius: 1em;
+    background: color(gray-bg);
+}
+
+.online-dot {
+    display: inline-block;
+    size: 8px;
+    border-radius: 50%;
+    background: #b9b9b9;
+    margin-right: 6px;
+}
+
+.online-dot.online {
+    background: #2fb457;
+}
+
 svg#edit:hover {
     color: color(text);
 }
