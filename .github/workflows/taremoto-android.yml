@@ -19,6 +19,12 @@ name: TARemoto — Build Android
 # No se llama a flutter-build.yml completo porque arrastraria jobs de otras
 # plataformas y secretos de upstream que el fork no tiene.
 
+# Rebuild 2026-12-30 (rev. 6): los APK se recompilan desde el HEAD
+# actual de master (U1: sin aviso de 'version inferior' en el cliente
+# custom; D1..D5 del Directorio) para quedar consistentes con la
+# rev. 6 de Windows ya publicada. Este comentario es el disparo del
+# build: el workflow se activa por push que toque este archivo
+# (el token de la API no tiene permiso Actions para dispatch).
 on:
   workflow_dispatch:
   push:
