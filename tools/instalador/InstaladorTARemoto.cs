@@ -93,7 +93,7 @@ namespace InstaladorTARemoto
         // corresponde byte a byte a los recursos de ese exe.
         private const string HashExeEsperado = "7be739bf2a44d8227c2506a0bf82799e58a063ab48a308b295a905e43f612074";
         private const string HashDllEsperado = "4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56";
-        private const string HashScriptEsperado = "4c6956d207d0ec591d358b6fd2440bb6ecf8cc629098ea7cce74abefd7ca5820";
+        private const string HashScriptEsperado = "70523be5deefb5ebf496abcce54f2a42f812f8d2bfe9c0dd39475059d7530fa7";
 
         public readonly string DirSetup;
         public readonly string RutaJson;

@@ -50,13 +50,29 @@ $PayloadFirmado = @(
     @{ Arq = 'x86'; Exe = 'dc1c350a5c4bc65d227503080da48b7aa8f643c1e4d6bc026b2fa3e490fca1af'; Dll = '285f3e6a051a7c61845cd7e4d2120781b6bdf411239f70a85c65b38a52d38f28' }
 )
 
+function Get-Sha256Archivo($ruta) {
+    # SHA-256 con .NET directamente, sin depender del cmdlet
+    # Get-FileHash: en el runner del laboratorio (y potencialmente
+    # en sesiones powershell.exe con autoload restringido) ese
+    # cmdlet no se resolvio y el motor moria antes de verificar.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [IO.File]::OpenRead($ruta)
+    try {
+        $hash = $sha.ComputeHash($fs)
+    } finally {
+        $fs.Close()
+        $sha.Dispose()
+    }
+    return ([BitConverter]::ToString($hash) -replace '-', '').ToLower()
+}
+
 function Test-PayloadIntegro {
     $exe = Join-Path $Paquete 'TARemoto.exe'
     $dll = Join-Path $Paquete 'sciter.dll'
     if (-not (Test-Path $exe)) { throw "ERROR DE INTEGRIDAD DEL PAQUETE: falta TARemoto.exe en $Paquete. Instalacion abortada: no se instalo nada. Vuelva a descargar el kit desde el ERP de TechAlliance." }
     if (-not (Test-Path $dll)) { throw "ERROR DE INTEGRIDAD DEL PAQUETE: falta sciter.dll en $Paquete. Instalacion abortada: no se instalo nada. Vuelva a descargar el kit desde el ERP de TechAlliance." }
-    $hExe = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-    $hDll = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+    $hExe = Get-Sha256Archivo $exe
+    $hDll = Get-Sha256Archivo $dll
     foreach ($p in $PayloadFirmado) {
         if ($hExe -eq $p.Exe -and $hDll -eq $p.Dll) {
             Write-Host "[INSTALADOR] Payload verificado por hash (arquitectura $($p.Arq))"
