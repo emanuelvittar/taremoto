@@ -432,6 +432,35 @@ function httpRequest(url, type, params, _onSuccess, _onError, headers="") {
     check_status();
 }
 
+// POST counterpart of httpRequest that also reports the HTTP status code
+// (handler.post_request_status): _onSuccess gets the parsed body on a 2xx,
+// _onError gets (body, statusCode) otherwise; statusCode is 0 on transport
+// errors. httpRequest cannot tell a 404 from a 401 because the native
+// post_request path discards the status; only callers that must branch on
+// it (the address-book fetch) use this variant.
+function httpRequestWithStatus(url, params, _onSuccess, _onError, headers="") {
+    handler.post_request_status(url, JSON.stringify(params), headers);
+    function check_status() {
+        var status = handler.get_async_job_status();
+        if (status == " ") self.timer(0.1s, check_status);
+        else {
+            var resp = null;
+            try { resp = JSON.parse(status || "{}"); } catch (e) {}
+            if (resp && typeof resp.status_code == "number") {
+                if (resp.status_code >= 200 && resp.status_code < 300) {
+                    try { _onSuccess(JSON.parse(resp.body || "{}")); }
+                    catch (e) { _onError(resp.body || status, resp.status_code); }
+                } else {
+                    _onError(resp.body || status, resp.status_code);
+                }
+            } else {
+                _onError(status, 0);
+            }
+        }
+    }
+    check_status();
+}
+
 // GET counterpart of httpRequest, on the async http_request machinery
 // (handler.get_request/get_http_status, the same the Flutter UI uses).
 // Differences with the post_request path: headers go as a JSON string

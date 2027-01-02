@@ -1,3 +1,4 @@
+# Disparo rev. 7 (F1 https + D6/F5 + D7/F6): rebuild Android desde el HEAD con los parches del cliente.
 name: TARemoto — Build Android
 
 # Build Android del clon TechAlliance Remoto (fork de RustDesk 1.5.5, AGPL-3.0).

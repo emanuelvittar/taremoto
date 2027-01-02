@@ -685,7 +685,7 @@ function getAb() {
     abLoading = true;
     abError = "";
     app.update();
-    httpRequest(handler.get_api_server() + "/api/ab/get", #post, {}, function(data) {
+    httpRequestWithStatus(handler.get_api_server() + "/api/ab/get", {}, function(data) {
         if (data) {
             if (data.error) {
                 handleAbError(data.error);
@@ -700,14 +700,25 @@ function getAb() {
         app.update();
         requestAbOnlines();
     }, function(err, status) {
-        getAbLegacy();
+        // TARemoto (F5): the legacy fallback is reserved for a real 404
+        // (the server does not implement POST /api/ab/get). Any other
+        // failure (401, 5xx, transport) is surfaced as an error instead
+        // of silently degrading to the legacy route.
+        if (status == 404) {
+            stderr.println("TARemoto: POST /api/ab/get answered 404, falling back to legacy GET /api/ab");
+            getAbLegacy();
+            return;
+        }
+        var msg = err;
+        try { var d = JSON.parse(err); if (d && d.error) msg = d.error; } catch (_) {}
+        handleAbError(msg);
     }, getHttpHeaders());
 }
 
 // TARemoto: some self-hosted APIs (e.g. lejianwen/rustdesk-api) never
 // implemented POST /api/ab/get; they serve the same envelope from the
-// legacy GET /api/ab. This fallback only runs when the standard request
-// failed, so servers that do implement /api/ab/get (or the official Pro)
+// legacy GET /api/ab. This fallback only runs on a 404 from the standard
+// request, so servers that do implement /api/ab/get (or the official Pro)
 // keep the original behavior. The GET path takes its headers as JSON,
 // unlike getHttpHeaders()' raw header line.
 function getAbLegacy() {

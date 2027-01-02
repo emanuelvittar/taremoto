@@ -643,6 +643,12 @@ lazy_static::lazy_static! {
     // event; the sciter UI has no event channel, so it polls this cache.
     static ref AB_ONLINES: Arc<Mutex<std::collections::HashSet<String>>> =
         Arc::new(Mutex::new(std::collections::HashSet::new()));
+    // TARemoto: when AB_ONLINES was last filled by a rendezvous answer.
+    // The UI polls every 15s; if answers stop arriving (hbbs unreachable),
+    // get_ab_onlines() treats the cache as expired after 45s instead of
+    // serving a stale online set forever (audit finding F6).
+    static ref AB_ONLINES_AT: Arc<Mutex<Option<std::time::Instant>>> =
+        Arc::new(Mutex::new(None));
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -650,6 +656,7 @@ lazy_static::lazy_static! {
 async fn query_ab_onlines_async(ids: Vec<String>) {
     crate::client::peer_online::query_online_states(ids, |onlines, _offlines| {
         *AB_ONLINES.lock().unwrap() = onlines.into_iter().collect();
+        *AB_ONLINES_AT.lock().unwrap() = Some(std::time::Instant::now());
     })
     .await;
 }
@@ -673,8 +680,18 @@ pub fn query_ab_onlines(ids: String) {
 }
 
 /// Comma-separated ids currently known to be online (subset of the ids
-/// passed to the last query_ab_onlines() calls).
+/// passed to the last query_ab_onlines() calls). Empty once the last
+/// rendezvous answer is older than 45s (three missed 15s polls): a stale
+/// set must not pose as live state.
 pub fn get_ab_onlines() -> String {
+    let fresh = AB_ONLINES_AT
+        .lock()
+        .unwrap()
+        .map(|t| t.elapsed() < std::time::Duration::from_secs(45))
+        .unwrap_or(false);
+    if !fresh {
+        return String::new();
+    }
     AB_ONLINES
         .lock()
         .unwrap()
@@ -1012,6 +1029,32 @@ pub fn post_request(url: String, body: String, header: String) {
             Err(err) => err.to_string(),
             Ok(text) => text,
         };
+    });
+}
+
+/// TARemoto: like `post_request`, but the job status is a JSON envelope
+/// {"status_code":N,"body":"..."} so the sciter UI can tell a 404 (server
+/// without POST /api/ab/get) from other failures and reserve the legacy
+/// address-book fallback for it. Transport errors report status_code 0
+/// with the error text as body.
+#[inline]
+#[cfg(not(feature = "flutter"))]
+pub fn post_request_status(url: String, body: String, header: String) {
+    *ASYNC_JOB_STATUS.lock().unwrap() = " ".to_owned();
+    std::thread::spawn(move || {
+        *ASYNC_JOB_STATUS.lock().unwrap() =
+            match crate::post_request_with_status_sync(url, body, &header) {
+                Err(err) => serde_json::json!({
+                    "status_code": 0,
+                    "body": err.to_string(),
+                })
+                .to_string(),
+                Ok((status, text)) => serde_json::json!({
+                    "status_code": status,
+                    "body": text,
+                })
+                .to_string(),
+            };
     });
 }
 

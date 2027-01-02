@@ -632,6 +632,10 @@ impl UI {
         post_request(url, body, header)
     }
 
+    fn post_request_status(&self, url: String, body: String, header: String) {
+        post_request_status(url, body, header)
+    }
+
     fn get_request(&self, url: String, header: String) {
         http_request(url, "GET".to_owned(), None, header)
     }
@@ -831,6 +835,7 @@ impl sciter::EventHandler for UI {
         fn change_id(String);
         fn get_async_job_status();
         fn post_request(String, String, String);
+        fn post_request_status(String, String, String);
         fn get_request(String, String);
         fn get_http_status(String);
         fn query_ab_onlines(String);

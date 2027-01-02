@@ -1871,6 +1871,18 @@ pub async fn post_request_sync(url: String, body: String, header: &str) -> Resul
     post_request(url, body, header).await
 }
 
+/// Sync bridge to `post_request_with_status`, same shape as
+/// `post_request_sync`. The sciter UI needs the HTTP status code (not just
+/// the body) to reserve the address-book legacy fallback for a real 404.
+#[tokio::main(flavor = "current_thread")]
+pub async fn post_request_with_status_sync(
+    url: String,
+    body: String,
+    header: &str,
+) -> ResultType<(u16, String)> {
+    post_request_with_status(url, body, header).await
+}
+
 #[async_recursion]
 async fn get_http_response_async(
     url: &str,
@@ -2574,8 +2586,8 @@ pub fn apply_taremoto_forced_settings() {
     let rendezvous = option_env!("TAREMOTO_RENDEZVOUS_SERVER").unwrap_or("159.112.178.92");
     let server_key = option_env!("TAREMOTO_SERVER_KEY")
         .unwrap_or("wd4KriLB1g6EQh990jVt7uPTbsACcUToqRizsP7jOU0=");
-    let api_server =
-        option_env!("TAREMOTO_API_SERVER").unwrap_or("http://159.112.178.92:21114");
+    let api_server = option_env!("TAREMOTO_API_SERVER")
+        .unwrap_or("https://rustdesk.techalliancesrl.com");
     {
         let mut ow = config::OVERWRITE_SETTINGS.write().unwrap();
         ow.insert(
