@@ -34,6 +34,38 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Verificacion de integridad del payload (T7, remediacion F4 de la
+# auditoria de seguridad 20270102): este motor instala como servicio
+# SYSTEM lo que haya en la carpeta del paquete, asi que ANTES de tocar
+# nada comprueba que TARemoto.exe y sciter.dll sean byte a byte los
+# binarios firmados por TechAlliance (pares SHA-256 por arquitectura,
+# payload rev. 6). Si el par no coincide con ninguna arquitectura
+# conocida, la instalacion ABORTA sin instalar nada y el error queda
+# en el JSON de resultado (visible y copiable en la via manual).
+# El laboratorio de CI parcha estos valores en su copia con los
+# hashes de su payload de banco; en produccion valen estos.
+$PayloadFirmado = @(
+    @{ Arq = 'x64'; Exe = '7be739bf2a44d8227c2506a0bf82799e58a063ab48a308b295a905e43f612074'; Dll = '4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56' },
+    @{ Arq = 'x86'; Exe = 'dc1c350a5c4bc65d227503080da48b7aa8f643c1e4d6bc026b2fa3e490fca1af'; Dll = '285f3e6a051a7c61845cd7e4d2120781b6bdf411239f70a85c65b38a52d38f28' }
+)
+
+function Test-PayloadIntegro {
+    $exe = Join-Path $Paquete 'TARemoto.exe'
+    $dll = Join-Path $Paquete 'sciter.dll'
+    if (-not (Test-Path $exe)) { throw "ERROR DE INTEGRIDAD DEL PAQUETE: falta TARemoto.exe en $Paquete. Instalacion abortada: no se instalo nada. Vuelva a descargar el kit desde el ERP de TechAlliance." }
+    if (-not (Test-Path $dll)) { throw "ERROR DE INTEGRIDAD DEL PAQUETE: falta sciter.dll en $Paquete. Instalacion abortada: no se instalo nada. Vuelva a descargar el kit desde el ERP de TechAlliance." }
+    $hExe = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+    $hDll = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+    foreach ($p in $PayloadFirmado) {
+        if ($hExe -eq $p.Exe -and $hDll -eq $p.Dll) {
+            Write-Host "[INSTALADOR] Payload verificado por hash (arquitectura $($p.Arq))"
+            return $p.Arq
+        }
+    }
+    throw "ERROR DE INTEGRIDAD DEL PAQUETE: TARemoto.exe y/o sciter.dll no coinciden con los binarios firmados por TechAlliance (TARemoto.exe SHA256=$hExe; sciter.dll SHA256=$hDll). Instalacion abortada: no se instalo nada. Vuelva a descargar el kit desde el ERP de TechAlliance."
+}
+
 $NuestroServidor = '159.112.178.92'
 $NuestraKey = 'wd4KriLB1g6EQh990jVt7uPTbsACcUToqRizsP7jOU0='
 $DirInstClon = Join-Path $env:ProgramFiles 'TARemoto'
@@ -47,6 +79,7 @@ $resultado = [ordered]@{
     idVainilla   = ''
     idClon       = ''
     servicioClon = ''
+    payloadArq   = ''
     error        = ''
 }
 
@@ -212,6 +245,9 @@ function Install-Clon {
 }
 
 try {
+    # T7/F4: la integridad del payload se verifica PRIMERO, antes de
+    # detectar, desinstalar o copiar cualquier cosa.
+    $resultado.payloadArq = Test-PayloadIntegro
     $svcVainilla = Get-ServiceSafe 'RustDesk'
     $exeVainilla = Join-Path (Join-Path $env:ProgramFiles 'RustDesk') 'rustdesk.exe'
     if ($svcVainilla -or (Test-Path $exeVainilla)) {

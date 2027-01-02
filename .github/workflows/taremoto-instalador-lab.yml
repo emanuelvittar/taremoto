@@ -1,4 +1,4 @@
-name: TARemoto — Lab del instalador EXE (S1/S2/S3)
+name: TARemoto — Lab del instalador EXE (S1/S2/S3/S4/S5)
 
 # Laboratorio del instalador grafico autocontenido (tools/instalador)
 # en un Windows limpio de CI. NUNCA toca micro-01 ni la flota:
@@ -134,7 +134,7 @@ jobs:
           path: pkg
 
   test:
-    name: Escenarios S1/S2/S3 del instalador
+    name: Escenarios S1/S2/S3/S4/S5 del instalador
     needs: [prep, build-payload]
     runs-on: windows-2022
     timeout-minutes: 60
@@ -184,17 +184,36 @@ jobs:
           Copy-Item instalador-lab-pkg\TARemoto.exe payload-lab\
           Copy-Item instalador-lab-pkg\sciter.dll payload-lab\
           Copy-Item tools\Instalar-TARemoto.ps1 payload-lab\
+          # T7/T8 (F3/F4): el motor y el instalador verifican el
+          # payload contra hashes compilados de PRODUCCION. En el
+          # laboratorio se parchan las copias con los hashes del
+          # payload de banco (el checkout de CI es descartable).
+          $hExe = (Get-FileHash payload-lab\TARemoto.exe -Algorithm SHA256).Hash.ToLower()
+          $hDll = (Get-FileHash payload-lab\sciter.dll -Algorithm SHA256).Hash.ToLower()
+          $ps1 = 'payload-lab\Instalar-TARemoto.ps1'
+          $t = Get-Content $ps1 -Raw
+          $t = $t -replace "Exe = '[0-9a-f]{64}'; Dll = '[0-9a-f]{64}'", "Exe = '$hExe'; Dll = '$hDll'"
+          Set-Content $ps1 -Value $t -Encoding ASCII -NoNewline
+          $hPs1 = (Get-FileHash $ps1 -Algorithm SHA256).Hash.ToLower()
+          $cs = 'tools\instalador\InstaladorTARemoto.cs'
+          $c = Get-Content $cs -Raw
+          $c = $c -replace 'HashExeEsperado = "[0-9a-f]{64}"', "HashExeEsperado = `"$hExe`""
+          $c = $c -replace 'HashDllEsperado = "[0-9a-f]{64}"', "HashDllEsperado = `"$hDll`""
+          $c = $c -replace 'HashScriptEsperado = "[0-9a-f]{64}"', "HashScriptEsperado = `"$hPs1`""
+          Set-Content $cs -Value $c -Encoding ASCII -NoNewline
+          Write-Host "Hashes de banco parchados: exe=$hExe dll=$hDll ps1=$hPs1"
           dotnet build tools\instalador\InstaladorTARemoto.csproj -c Release -p:PayloadDir="$PWD\payload-lab" -p:PlatformTarget=x64 -p:BaseIntermediateOutputPath="$PWD\obj-inst\" -p:OutputPath="$PWD\inst-out\"
           if ($LASTEXITCODE -ne 0) { throw "Fallo el build del instalador" }
           Get-ChildItem inst-out
 
-      - name: Correr los escenarios S1/S2/S3
+      - name: Correr los escenarios S1/S2/S3/S4/S5
         shell: pwsh
         run: |
           & pwsh -ExecutionPolicy Bypass -File tools\instalador\lab-instalador-test.ps1 `
             -InstaladorExe (Resolve-Path inst-out\InstaladorTARemoto.exe) `
             -VainillaExe (Resolve-Path vainilla.exe) `
             -ServerDir (Resolve-Path bench-server) `
+            -PayloadDir (Resolve-Path payload-lab) `
             -Salida (Join-Path $PWD 'lab-instalador-results.json')
           $code = $LASTEXITCODE
           Get-Content lab-instalador-results.json

@@ -47,6 +47,9 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -79,6 +82,19 @@ namespace InstaladorTARemoto
     // proceso hijo y observa los hitos. Lo comparten la GUI y /prueba.
     internal sealed class MotorInstalacion
     {
+        // T8 (remediacion F3 de la auditoria de seguridad 20270102):
+        // SHA-256 esperados del payload embebido, verificados en
+        // runtime DESPUES de extraer y ANTES de ejecutar nada elevado.
+        // Estos valores son los del payload x64 rev. 6 + el motor T7;
+        // los scripts de build (build-instalador.sh y el paso de
+        // compilacion del laboratorio de CI) los REEMPLAZAN en su
+        // copia de compilacion con los hashes del payload concreto
+        // que embeben (x86 o banco), asi el valor compilado siempre
+        // corresponde byte a byte a los recursos de ese exe.
+        private const string HashExeEsperado = "7be739bf2a44d8227c2506a0bf82799e58a063ab48a308b295a905e43f612074";
+        private const string HashDllEsperado = "4d97528e157c55ef1fabe9e37a9697116ab66660d7da6163f90a3a7abf80dd56";
+        private const string HashScriptEsperado = "4c6956d207d0ec591d358b6fd2440bb6ecf8cc629098ea7cce74abefd7ca5820";
+
         public readonly string DirSetup;
         public readonly string RutaJson;
         public readonly string RutaExeInstalado;
@@ -104,10 +120,11 @@ namespace InstaladorTARemoto
 
         public void PrepararYArrancar()
         {
-            Directory.CreateDirectory(DirSetup);
+            PrepararCarpetaSegura();
             Extraer("payload.TARemoto.exe", "TARemoto.exe");
             Extraer("payload.sciter.dll", "sciter.dll");
             Extraer("payload.Instalar-TARemoto.ps1", "Instalar-TARemoto.ps1");
+            VerificarPayload();
             try { File.Delete(RutaJson); } catch { }
             Inicio = DateTime.Now;
             var psi = new ProcessStartInfo();
@@ -120,6 +137,97 @@ namespace InstaladorTARemoto
             proc = Process.Start(psi);
             if (proc == null)
                 throw new InvalidOperationException("No se pudo lanzar PowerShell para correr el motor de instalacion.");
+        }
+
+        // T8/F3: la carpeta de extraccion vive en %ProgramData% (un
+        // usuario estandar puede PRE-CREARLA en equipos multiusuario
+        // o RDS y plantar contenido). Antes de extraer: si la ruta ya
+        // existe como enlace (reparse point), se elimina y se recrea;
+        // se fija una ACL SIN herencia con control total SOLO para
+        // SYSTEM y Administradores, y se RELEE la ACL para comprobar
+        // que ningun SID no privilegiado (Everyone, Usuarios,
+        // Usuarios autenticados, CREATOR OWNER) tenga permisos de
+        // escritura. Si algo de eso falla, se aborta sin ejecutar nada.
+        private void PrepararCarpetaSegura()
+        {
+            string padre = Path.GetDirectoryName(DirSetup);
+            Directory.CreateDirectory(padre);
+            if (Directory.Exists(DirSetup) &&
+                (File.GetAttributes(DirSetup) & FileAttributes.ReparsePoint) != 0)
+            {
+                // Un junction/symlink plantado: se quita el enlace
+                // (Delete no recursivo no sigue el destino) y se crea
+                // una carpeta real en su lugar.
+                Directory.Delete(DirSetup, false);
+            }
+            Directory.CreateDirectory(DirSetup);
+            var sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            Directory.SetAccessControl(DirSetup, sec);
+            // Relectura de comprobacion: ningun SID no privilegiado
+            // con derechos de escritura/modificacion.
+            var noPriv = new[]
+            {
+                new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null)
+            };
+            const FileSystemRights escritura = FileSystemRights.Write | FileSystemRights.Modify |
+                FileSystemRights.FullControl | FileSystemRights.CreateFiles |
+                FileSystemRights.CreateDirectories | FileSystemRights.Delete |
+                FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions |
+                FileSystemRights.TakeOwnership;
+            var leida = Directory.GetAccessControl(DirSetup);
+            foreach (FileSystemAccessRule regla in leida.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if (regla.AccessControlType != AccessControlType.Allow) continue;
+                var sid = (SecurityIdentifier)regla.IdentityReference;
+                foreach (var np in noPriv)
+                {
+                    if (sid.Equals(np) && (regla.FileSystemRights & escritura) != 0)
+                        throw new InvalidOperationException(
+                            "La carpeta de instalacion " + DirSetup + " permite escribir a usuarios sin privilegios (" +
+                            sid.Value + ") y no se pudo endurecer. Instalacion abortada por seguridad: no se ejecuto nada.");
+                }
+            }
+        }
+
+        // T8/F3: hash SHA-256 de cada archivo extraido contra el
+        // valor esperado compilado. Cualquier diferencia aborta ANTES
+        // de lanzar PowerShell (nada elevado se ejecuta).
+        private void VerificarPayload()
+        {
+            VerificarUno("TARemoto.exe", HashExeEsperado);
+            VerificarUno("sciter.dll", HashDllEsperado);
+            VerificarUno("Instalar-TARemoto.ps1", HashScriptEsperado);
+        }
+
+        private void VerificarUno(string nombre, string esperado)
+        {
+            string ruta = Path.Combine(DirSetup, nombre);
+            string obtenido;
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(ruta))
+            {
+                byte[] h = sha.ComputeHash(fs);
+                var sb = new System.Text.StringBuilder(h.Length * 2);
+                foreach (byte b in h) sb.Append(b.ToString("x2"));
+                obtenido = sb.ToString();
+            }
+            if (!string.Equals(obtenido, esperado, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "ERROR DE INTEGRIDAD: el archivo extraido " + nombre + " no coincide con el payload firmado " +
+                    "(SHA256 obtenido: " + obtenido + "; esperado: " + esperado + "). " +
+                    "Instalacion abortada por seguridad: no se ejecuto nada.");
         }
 
         private void Extraer(string recurso, string nombre)

@@ -35,6 +35,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InstaladorExe,
     [Parameter(Mandatory = $true)][string]$VainillaExe,
     [Parameter(Mandatory = $true)][string]$ServerDir,
+    [string]$PayloadDir = '',
     [string]$Salida = (Join-Path $PSScriptRoot 'lab-instalador-results.json')
 )
 
@@ -256,6 +257,72 @@ try {
 }
 Remove-Clon
 Remove-Vainilla
+
+# ---------- S4: payload alterado -> el motor (T7/F4) aborta sin instalar ----------
+try {
+    if (-not $PayloadDir -or -not (Test-Path (Join-Path $PayloadDir 'TARemoto.exe'))) {
+        Set-Criterio 'S4' 'FAIL' 'Falta -PayloadDir con el payload de banco para ejercitar el motor'
+    } else {
+        $dirS4 = Join-Path $env:TEMP 'taremoto-lab-s4'
+        Remove-Item $dirS4 -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $dirS4 | Out-Null
+        Copy-Item (Join-Path $PayloadDir 'TARemoto.exe') $dirS4
+        Copy-Item (Join-Path $PayloadDir 'sciter.dll') $dirS4
+        Copy-Item (Join-Path $PayloadDir 'Instalar-TARemoto.ps1') $dirS4
+        # Alteracion de UN byte del exe ya copiado al paquete.
+        $exeS4 = Join-Path $dirS4 'TARemoto.exe'
+        $bytes = [IO.File]::ReadAllBytes($exeS4)
+        $bytes[1000] = $bytes[1000] -bxor 0xFF
+        [IO.File]::WriteAllBytes($exeS4, $bytes)
+        $jsonS4 = Join-Path $dirS4 'Resultado-TARemoto.json'
+        $rS4 = Invoke-ConTimeout 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$dirS4\Instalar-TARemoto.ps1`" -Paquete `"$dirS4`" -ResultadoPath `"$jsonS4`"" 180 'Motor con payload alterado (S4)'
+        $resS4 = $null
+        if (Test-Path $jsonS4) { $resS4 = Get-Content $jsonS4 -Raw | ConvertFrom-Json }
+        $svcS4 = Get-Service TARemoto -ErrorAction SilentlyContinue
+        $dirInstS4 = Test-Path (Join-Path $env:ProgramFiles 'TARemoto')
+        if (-not $rS4.TimedOut -and $rS4.ExitCode -ne 0 -and $resS4 -and $resS4.error -match 'INTEGRIDAD' -and -not $svcS4 -and -not $dirInstS4) {
+            Set-Criterio 'S4' 'PASS' "Payload alterado rechazado por el motor: exit=$($rS4.ExitCode), error de integridad en el JSON, sin servicio TARemoto y sin carpeta en Program Files (no se instalo nada). Error: $($resS4.error)"
+        } else {
+            Set-Criterio 'S4' 'FAIL' "exit=$($rS4.ExitCode) timeout=$($rS4.TimedOut) error=$($resS4.error) servicio=$([bool]$svcS4) dirInstalado=$dirInstS4"
+        }
+        Remove-Item $dirS4 -Recurse -Force -ErrorAction SilentlyContinue
+    }
+} catch {
+    Set-Criterio 'S4' 'FAIL' "Excepcion: $($_.Exception.Message)"
+}
+Remove-Clon
+
+# ---------- S5: carpeta de setup pre-plantada con ACL debil -> el instalador (T8/F3) la endurece ----------
+try {
+    $dirSetup = Join-Path $env:ProgramData 'TechAlliance\TARemoto-Setup'
+    New-Item -ItemType Directory -Force -Path $dirSetup | Out-Null
+    # ACL debil plantada: Usuarios con control total (el escenario
+    # multiusuario/RDS de F3) + un script motor falso plantado.
+    $acl = Get-Acl $dirSetup
+    $regla = New-Object System.Security.AccessControl.FileSystemAccessRule('BUILTIN\Users', 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($regla)
+    Set-Acl -Path $dirSetup -AclObject $acl
+    Set-Content -Path (Join-Path $dirSetup 'Instalar-TARemoto.ps1') -Value 'Write-Host PLANTADO' -Encoding ASCII
+    $hashPlantado = (Get-FileHash (Join-Path $dirSetup 'Instalar-TARemoto.ps1') -Algorithm SHA256).Hash
+    $r5 = Run-Instalador 'S5'
+    $svc5 = Get-Service TARemoto -ErrorAction SilentlyContinue
+    $aclDespues = Get-Acl $dirSetup
+    $debil = $false
+    foreach ($r in $aclDespues.Access) {
+        if ($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -match 'Users|Everyone|Authenticated') {
+            if ($r.FileSystemRights -match 'FullControl|Modify|Write') { $debil = $true }
+        }
+    }
+    $hashFinal = (Get-FileHash (Join-Path $dirSetup 'Instalar-TARemoto.ps1') -Algorithm SHA256).Hash
+    if (-not $r5.Run.TimedOut -and $r5.Run.ExitCode -eq 0 -and $r5.Log['exito'] -eq 'si' -and $r5.Log['accion'] -eq 'instalacion-nueva' -and $svc5 -and $svc5.Status -eq 'Running' -and -not $debil -and $hashFinal -ne $hashPlantado) {
+        Set-Criterio 'S5' 'PASS' "Pre-plantacion neutralizada: la carpeta existia con ACL debil (Usuarios FullControl) y un .ps1 plantado; el instalador endurecio la ACL (sin permisos de escritura para no privilegiados), reemplazo el script plantado (hash distinto) e instalo con exito (ID=$($r5.Log['idClon']))"
+    } else {
+        Set-Criterio 'S5' 'FAIL' "exit=$($r5.Run.ExitCode) exito=$($r5.Log['exito']) accion=$($r5.Log['accion']) servicio=$($svc5.Status) aclSigueDebil=$debil scriptReemplazado=$($hashFinal -ne $hashPlantado) error=$($r5.Log['error'])"
+    }
+} catch {
+    Set-Criterio 'S5' 'FAIL' "Excepcion: $($_.Exception.Message)"
+}
+Remove-Clon
 
 # ---------- Salida ----------
 $salidaObj = [ordered]@{ fecha = (Get-Date).ToString('o'); criterios = $resultados; evidencias = $evidencias }

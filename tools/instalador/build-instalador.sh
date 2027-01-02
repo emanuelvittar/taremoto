@@ -37,13 +37,27 @@ command -v "$DOTNET" >/dev/null || { echo "Falta el SDK de .NET (dotnet)"; exit 
 : "${TAREMOTO_PFX:?Definir TAREMOTO_PFX con la ruta al .pfx de firma}"
 
 for ARQ in x64 x86; do
-    KIT="$DIST/TARemoto-1.5.5-$ARQ-r4.zip"
+    KIT="$DIST/TARemoto-1.5.5-$ARQ-r6.zip"
     [ -f "$KIT" ] || { echo "Falta el kit publicado $KIT (de ahi sale el payload firmado)"; exit 1; }
     P="$TRABAJO/payload-$ARQ"
     mkdir -p "$P"
     unzip -q -o "$KIT" 'TARemoto.exe' 'sciter.dll' -d "$P"
     cp "$RAIZ/repo-files/tools/Instalar-TARemoto.ps1" "$P/"
-    "$DOTNET" build "$AQUI/InstaladorTARemoto.csproj" -c Release \
+    # T8/F3: las constantes Hash*Esperado del instalador se parchan
+    # en una COPIA de compilacion con los SHA-256 del payload de ESTA
+    # arquitectura, para que la verificacion en runtime compare
+    # contra el payload realmente embebido en este exe.
+    H_EXE="$(sha256sum "$P/TARemoto.exe" | awk '{print $1}')"
+    H_DLL="$(sha256sum "$P/sciter.dll" | awk '{print $1}')"
+    H_PS1="$(sha256sum "$P/Instalar-TARemoto.ps1" | awk '{print $1}')"
+    SRC="$TRABAJO/src-$ARQ"
+    cp -r "$AQUI" "$SRC"
+    sed -i -E "s/HashExeEsperado = \"[0-9a-f]{64}\"/HashExeEsperado = \"$H_EXE\"/" "$SRC/InstaladorTARemoto.cs"
+    sed -i -E "s/HashDllEsperado = \"[0-9a-f]{64}\"/HashDllEsperado = \"$H_DLL\"/" "$SRC/InstaladorTARemoto.cs"
+    sed -i -E "s/HashScriptEsperado = \"[0-9a-f]{64}\"/HashScriptEsperado = \"$H_PS1\"/" "$SRC/InstaladorTARemoto.cs"
+    grep -q "$H_EXE" "$SRC/InstaladorTARemoto.cs" || { echo "No se pudo parchar HashExeEsperado ($ARQ)"; exit 1; }
+    grep -q "$H_PS1" "$SRC/InstaladorTARemoto.cs" || { echo "No se pudo parchar HashScriptEsperado ($ARQ)"; exit 1; }
+    "$DOTNET" build "$SRC/InstaladorTARemoto.csproj" -c Release \
         -p:PayloadDir="$P" -p:PlatformTarget="$ARQ" \
         -p:BaseIntermediateOutputPath="$TRABAJO/obj-$ARQ/" \
         -p:OutputPath="$TRABAJO/out-$ARQ/"
