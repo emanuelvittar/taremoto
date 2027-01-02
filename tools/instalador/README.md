@@ -47,3 +47,5 @@ Es el entregable manual de TARemoto en Descargas del ERP
 La lógica de instalación NO vive acá: es `Instalar-TARemoto.ps1`,
 el mismo motor probado de la flota. La vía del Agente de Soporte
 (script sellado de la Cola) no usa este exe y no cambia.
+
+<!-- retrigger lab F3/F4: la corrida 53300997060 quedo trabada en build-payload (gh run download sin progreso tras completar el job x64 del build 53301034565); se re-dispara por push porque el token no puede cancelar ni despachar (403). -->
