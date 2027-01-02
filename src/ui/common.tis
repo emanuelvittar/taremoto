@@ -446,12 +446,15 @@ function httpRequestWithStatus(url, params, _onSuccess, _onError, headers="") {
         else {
             var resp = null;
             try { resp = JSON.parse(status || "{}"); } catch (e) {}
-            if (resp && typeof resp.status_code == "number") {
-                if (resp.status_code >= 200 && resp.status_code < 300) {
+            // NOTE: TIScript has no "number" typeof (integers are #int),
+            // so the status is tested against undefined, never typeof.
+            var code = resp ? resp.status_code : undefined;
+            if (code != undefined) {
+                if (code >= 200 && code < 300) {
                     try { _onSuccess(JSON.parse(resp.body || "{}")); }
-                    catch (e) { _onError(resp.body || status, resp.status_code); }
+                    catch (e) { _onError(resp.body || status, code); }
                 } else {
-                    _onError(resp.body || status, resp.status_code);
+                    _onError(resp.body || status, code);
                 }
             } else {
                 _onError(status, 0);
